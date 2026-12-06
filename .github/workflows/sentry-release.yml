@@ -84,7 +84,11 @@ jobs:
 
       - name: Install sentry-cli
         if: env.SKIP_SENTRY != 'true' && inputs.has_frontend
-        run: npm install -g @sentry/cli
+        # Pinned to major 3: @sentry/cli 4.x (Dec 2026) renamed its binary from
+        # `sentry-cli` to `sentry`, so an unpinned install left `sentry-cli: command
+        # not found` (exit 127) in the steps below. Move to 4.x together with the
+        # command names.
+        run: npm install -g @sentry/cli@3
 
       - name: Create Sentry release and associate commits
         if: env.SKIP_SENTRY != 'true' && inputs.has_frontend
