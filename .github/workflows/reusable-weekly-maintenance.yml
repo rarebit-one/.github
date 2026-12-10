@@ -19,6 +19,12 @@ name: Reusable Weekly Maintenance
 #         run-sorbet-rbi: true
 #       secrets:
 #         claude-code-oauth-token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+#         # Optional: bill Claude usage to the org's own Anthropic account.
+#         # When set, it wins over the OAuth token.
+#         ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+#
+# With neither credential the run is a loud green no-op (a `::warning::` from
+# the `preflight` job), not a red one.
 #
 # A reusable workflow's token is CAPPED BY THE CALLER's permissions, so a caller
 # that omits `issues: write` puts the whole workflow into `startup_failure` — the
@@ -151,10 +157,16 @@ on:
         type: boolean
         default: true
 
+    # Claude auth: pass one. ANTHROPIC_API_KEY wins when both are set, so an
+    # org can bill Claude usage to its own Anthropic account. It keeps its env
+    # var name (not kebab-case) so `secrets: inherit` also hands it through.
     secrets:
       claude-code-oauth-token:
-        description: 'CLAUDE_CODE_OAUTH_TOKEN for the anthropics action.'
-        required: true
+        description: 'CLAUDE_CODE_OAUTH_TOKEN for the anthropics action. Used when ANTHROPIC_API_KEY is not set.'
+        required: false
+      ANTHROPIC_API_KEY:
+        description: 'Anthropic API key. When set, Claude runs on it (org-billed) instead of the OAuth token.'
+        required: false
 
 permissions: {}
 
@@ -165,15 +177,47 @@ env:
   CLAUDE_MODEL: "${{ vars.CLAUDE_MODEL || 'claude-sonnet-5-5' }}"
 
 jobs:
+  # `secrets` is not readable in a job-level `if:`, so this job resolves which
+  # Claude credential the caller passed and `maintenance` gates on its output.
+  # No credential is a warning and a green no-op, not a red run: an org that
+  # has not armed a key yet should see the miss without a failure. The `alert`
+  # heartbeat reads a skipped `maintenance` as neither failure nor recovery.
+  preflight:
+    name: Resolve Claude auth
+    runs-on: ${{ inputs.runner-label }}
+    timeout-minutes: 5
+    outputs:
+      auth: ${{ steps.auth.outputs.mode }}
+    steps:
+      - name: Resolve Claude auth
+        id: auth
+        env:
+          HAS_API_KEY: ${{ secrets.ANTHROPIC_API_KEY != '' }}
+          HAS_OAUTH_TOKEN: ${{ secrets.claude-code-oauth-token != '' }}
+        run: |
+          set -euo pipefail
+          if [ "$HAS_API_KEY" = "true" ]; then
+            mode=api-key
+            echo "::notice::Claude auth: ANTHROPIC_API_KEY (usage billed to that Anthropic account)."
+          elif [ "$HAS_OAUTH_TOKEN" = "true" ]; then
+            mode=oauth
+          else
+            mode=none
+            echo "::warning::Weekly maintenance skipped: no Claude credential. Pass the claude-code-oauth-token or ANTHROPIC_API_KEY secret to this workflow."
+          fi
+          echo "mode=$mode" >> "$GITHUB_OUTPUT"
+
   maintenance:
     name: Weekly Maintenance (${{ inputs.stack }})
+    needs: [preflight]
+    if: ${{ needs.preflight.outputs.auth != 'none' }}
     # Caller-selectable (HLA-005); default unchanged. Checked against the
     # 2026-08-14 blast-radius ruling that keeps reusable-deploy-docr-staging
     # hosted, and it does NOT apply here: this job mints no credentials and
     # holds no infra-scoped key. Its credentials are the job-scoped
     # GITHUB_TOKEN and OIDC token (both expire with the job on any runner) and
-    # the Claude OAuth token, which grants model usage only and already runs
-    # self-hosted via claude-agent.yml's runner-label.
+    # the Claude OAuth token or Anthropic API key, which grant model usage only
+    # and already run self-hosted via claude-agent.yml's runner-label.
     runs-on: ${{ inputs.runner-label }}
     timeout-minutes: ${{ inputs.timeout-minutes }}
 
@@ -198,16 +242,6 @@ jobs:
             lock-update|conservative|none) ;;
             *) echo "::error::Invalid bundle-update-strategy: $STRATEGY"; exit 1 ;;
           esac
-
-      - name: Validate required secrets
-        env:
-          CLAUDE_TOKEN: ${{ secrets.claude-code-oauth-token }}
-        run: |
-          set -euo pipefail
-          if [ -z "${CLAUDE_TOKEN:-}" ]; then
-            echo "::error::claude-code-oauth-token secret is not set"
-            exit 1
-          fi
 
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -621,7 +655,12 @@ jobs:
         uses: anthropics/claude-code-action@8691f69327002595490e21392d8cf8d0308763df # v1.0.294
         timeout-minutes: ${{ inputs.claude-timeout-minutes }}
         with:
-          claude_code_oauth_token: ${{ secrets.claude-code-oauth-token }}
+          # Exactly one credential reaches the action. It exports both inputs as
+          # env vars, and its env check treats an empty string as unset, so the
+          # blank one is inert. The OAuth token is blanked when the API key is
+          # set, so which one is used never depends on the CLI's auth precedence.
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          claude_code_oauth_token: ${{ secrets.ANTHROPIC_API_KEY == '' && secrets.claude-code-oauth-token || '' }}
           show_full_output: true
           prompt: ${{ steps.build-prompt.outputs.prompt }}
           claude_args: >-
@@ -666,7 +705,7 @@ jobs:
   # job that `uses:` this workflow when that job declares its own block).
   # A caller that does not grant it lands in `startup_failure`.
   alert:
-    needs: [maintenance]
+    needs: [preflight, maintenance]
     if: ${{ always() }}
     # 🔴 HARDCODED ON PURPOSE — do not wire runner-label here (GHA-014 reason 1):
     # alerting must not share fate with the pool it watches. A maintenance job
@@ -690,10 +729,11 @@ jobs:
           # This job has no checkout, so pin the repo for gh explicitly.
           GH_REPO: ${{ github.repository }}
           FAILED: ${{ contains(needs.*.result, 'failure') }}
-          # Recovery is gated on an ACTUAL success: an all-skipped or all-cancelled
-          # run is not evidence that the beat came back, and closing on it would
-          # silently clear a still-broken beat.
-          SUCCEEDED: ${{ contains(needs.*.result, 'success') }}
+          # Recovery is gated on an ACTUAL maintenance success: a skipped (no
+          # Claude credential) or cancelled run is not evidence that the beat came
+          # back, and closing on it would silently clear a still-broken beat.
+          # `preflight` succeeding on its own must not count either.
+          SUCCEEDED: ${{ needs.maintenance.result == 'success' }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail

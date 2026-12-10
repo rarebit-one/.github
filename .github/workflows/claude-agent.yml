@@ -14,6 +14,17 @@ on:
           `hyperion` label is retired and routes nothing.
         type: string
         default: 'ubuntu-latest'
+    # Claude auth: one of these two. Callers normally pass `secrets: inherit`,
+    # which hands both through by name. ANTHROPIC_API_KEY wins when both are
+    # set, so an org can bill Claude usage to its own Anthropic account. With
+    # neither, the job is a loud green no-op (see "Resolve Claude auth").
+    secrets:
+      ANTHROPIC_API_KEY:
+        description: 'Anthropic API key. When set, Claude runs on it (org-billed) instead of the OAuth token.'
+        required: false
+      CLAUDE_CODE_OAUTH_TOKEN:
+        description: 'Claude Code OAuth token. Used when ANTHROPIC_API_KEY is not set.'
+        required: false
 
 env:
   # Single source of truth for the Claude model across this repo's Claude
@@ -28,15 +39,44 @@ jobs:
     timeout-minutes: 30
 
     steps:
+      # `secrets` is not readable in `if:`, so resolve which credential is
+      # present here and gate the rest on the output. No credential is a
+      # warning and a green no-op, not a red run: an org that has not armed a
+      # key yet should see the miss without a failure.
+      - name: Resolve Claude auth
+        id: auth
+        env:
+          HAS_API_KEY: ${{ secrets.ANTHROPIC_API_KEY != '' }}
+          HAS_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN != '' }}
+        run: |
+          set -euo pipefail
+          if [ "$HAS_API_KEY" = "true" ]; then
+            mode=api-key
+            echo "::notice::Claude auth: ANTHROPIC_API_KEY (usage billed to that Anthropic account)."
+          elif [ "$HAS_OAUTH_TOKEN" = "true" ]; then
+            mode=oauth
+          else
+            mode=none
+            echo "::warning::Claude agent skipped: neither ANTHROPIC_API_KEY nor CLAUDE_CODE_OAUTH_TOKEN reached this workflow. Set one as an org or repo secret and call it with 'secrets: inherit'."
+          fi
+          echo "mode=$mode" >> "$GITHUB_OUTPUT"
+
       - name: Checkout repository
+        if: ${{ steps.auth.outputs.mode != 'none' }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 1
 
       - name: Run Claude Code
+        if: ${{ steps.auth.outputs.mode != 'none' }}
         uses: anthropics/claude-code-action@8691f69327002595490e21392d8cf8d0308763df # v1.0.294
         with:
-          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          # Exactly one credential reaches the action. It exports both inputs as
+          # env vars, and its env check treats an empty string as unset, so the
+          # blank one is inert. The OAuth token is blanked when the API key is
+          # set, so which one is used never depends on the CLI's auth precedence.
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          claude_code_oauth_token: ${{ secrets.ANTHROPIC_API_KEY == '' && secrets.CLAUDE_CODE_OAUTH_TOKEN || '' }}
           additional_permissions: |
             actions: read
           # Pin the model so the interactive agent doesn't silently shift when
