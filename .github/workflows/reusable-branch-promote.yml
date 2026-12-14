@@ -31,12 +31,21 @@ name: Branch-promote to production
 #                         Empty means one region: branch `production`, Sentry
 #                         environment `production`, no probe.
 #
-# Callers grant `contents: write` and pass `secrets: inherit` (SENTRY_AUTH_TOKEN,
+# Callers grant `contents: write` and pass the needed secrets (SENTRY_AUTH_TOKEN,
 # and DIGITALOCEAN_ACCESS_TOKEN / SLACK_BOT_TOKEN / RELEASE_BOT_PRIVATE_KEY when the
 # matching extra is on).
 
 on:
   workflow_call:
+    secrets:
+      SENTRY_AUTH_TOKEN:
+        required: false
+      SLACK_BOT_TOKEN:
+        required: false
+      RELEASE_BOT_PRIVATE_KEY:
+        required: false
+      DIGITALOCEAN_ACCESS_TOKEN:
+        required: false
     inputs:
       sentry_org:
         required: true

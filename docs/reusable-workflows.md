@@ -153,8 +153,22 @@ be a governance change, not a push-event fix.
 The decision summary at the end of every run carries a **merge token** row, so
 which rung was used is visible on each PR without reading the log.
 
-**Callers must pass `secrets: inherit`** — without it `RELEASE_BOT_PRIVATE_KEY`
-never reaches the reusable and the App rung drops silently to the next one.
+Callers can pass `RELEASE_BOT_PRIVATE_KEY` explicitly. For a repository that
+needs every merge to emit a push event, set `require-release-app: true` to
+fail before approval or merge if the App token is missing, even if
+`AUTOLAND_PAT` is set. Other callers keep the precedence above.
+
+```yaml
+    with:
+      require-release-app: true
+    secrets:
+      RELEASE_BOT_PRIVATE_KEY: ${{ secrets.RELEASE_BOT_PRIVATE_KEY }}
+```
+
+`sentry-release.yml` accepts an explicit `SENTRY_AUTH_TOKEN`.
+`reusable-branch-promote.yml` accepts `SENTRY_AUTH_TOKEN`, `SLACK_BOT_TOKEN`,
+`RELEASE_BOT_PRIVATE_KEY` and `DIGITALOCEAN_ACCESS_TOKEN`. Each is optional.
+Cross-organisation callers should map only the secrets used by enabled features.
 
 ### Turning the maintainer path off: `maintainer-auto-merge` (rarebit-sre#475)
 
