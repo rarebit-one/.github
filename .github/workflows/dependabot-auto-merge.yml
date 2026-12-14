@@ -95,12 +95,21 @@ name: Auto-lander (Dependabot + autonomous engine + maintainer PRs)
 # fix stayed inert for so long. The token-mode row in the decision summary at
 # the bottom of this job records which rung was used on EVERY run.
 #
-# Callers must pass `secrets: inherit`, or `RELEASE_BOT_PRIVATE_KEY` is not
-# reachable here and the App rung silently drops to the next one.
+# Cross-organisation callers can map RELEASE_BOT_PRIVATE_KEY explicitly.
+# Set require-release-app to fail closed before any write if minting fails.
 
 on:
   workflow_call:
+    secrets:
+      RELEASE_BOT_PRIVATE_KEY:
+        required: false
+      AUTOLAND_PAT:
+        required: false
     inputs:
+      require-release-app:
+        description: Fail before approval or merge if the caller's release App token is unavailable.
+        type: boolean
+        default: false
       runner-label:
         description: >-
           Label of the runner to execute on. Defaults to ubuntu-latest, which is
@@ -349,16 +358,21 @@ jobs:
         # comparison yields a plain "true"/"false" — no token is ever
         # interpolated here, so nothing lands in the log.
         env:
+          REQUIRE_APP: ${{ inputs.require-release-app }}
           HAS_APP: ${{ steps.app_token.outputs.token != '' }}
           HAS_PAT: ${{ secrets.AUTOLAND_PAT != '' }}
         run: |
           set -euo pipefail
+          if [ "$REQUIRE_APP" = "true" ] && [ "$HAS_APP" != "true" ]; then
+            echo "::error::Required release App unavailable. Check the installation, client ID and private key."
+            exit 1
+          fi
           if [ "$HAS_APP" = "true" ]; then
             echo "mode=release-bot App" >> "$GITHUB_OUTPUT"
             {
               echo "### Auto-lander merge token"
               echo ""
-              echo "✅ Using the \`rarebit-one\` **App installation token** — the merge is attributed to the App, not the ambient token, so downstream \`push\` / \`workflow_run\` workflows (deploy, sentry-release) WILL fire."
+              echo "✅ Using the release **App installation token** — the merge is attributed to the App, not the ambient token, so downstream \`push\` / \`workflow_run\` workflows (deploy, sentry-release) WILL fire."
             } >> "$GITHUB_STEP_SUMMARY"
           elif [ "$HAS_PAT" = "true" ]; then
             echo "mode=AUTOLAND_PAT" >> "$GITHUB_OUTPUT"
@@ -371,7 +385,7 @@ jobs:
             } >> "$GITHUB_STEP_SUMMARY"
           else
             echo "mode=GITHUB_TOKEN (degraded)" >> "$GITHUB_OUTPUT"
-            echo "::warning::Neither the release-bot App token nor AUTOLAND_PAT is available to this repo — falling back to GITHUB_TOKEN. GitHub does not emit workflow-triggering events for GITHUB_TOKEN actions, so the resulting merge will fire NO push event: deploy.yml (workflow_run) and sentry-release.yml (push: main) will NOT run for this merge. Check that the caller passes 'secrets: inherit' and that the rarebit-one App is installed on this repo."
+            echo "::warning::Neither the release-bot App token nor AUTOLAND_PAT is available to this repo — falling back to GITHUB_TOKEN. GitHub does not emit workflow-triggering events for GITHUB_TOKEN actions, so the resulting merge will fire NO push event: deploy.yml (workflow_run) and sentry-release.yml (push: main) will NOT run for this merge. Check the caller's release App key and installation."
             {
               echo "### Auto-lander merge token"
               echo ""
@@ -381,8 +395,8 @@ jobs:
               echo "Downstream \`push\`-triggered and \`workflow_run\`-chained workflows (e.g. \`deploy.yml\`, \`sentry-release.yml\`) **will not fire** for this merge."
               echo ""
               echo "Check, in order:"
-              echo "1. the caller passes \`secrets: inherit\` (without it \`RELEASE_BOT_PRIVATE_KEY\` never reaches this workflow);"
-              echo "2. the \`rarebit-one\` App is installed on this repository;"
+              echo "1. the caller passes the release App key (without it \`RELEASE_BOT_PRIVATE_KEY\` never reaches this workflow);"
+              echo "2. the release App is installed on this repository;"
               echo "3. \`RELEASE_BOT_CLIENT_ID\` (org variable) and \`RELEASE_BOT_PRIVATE_KEY\` (org secret) are both visible to it."
             } >> "$GITHUB_STEP_SUMMARY"
           fi
