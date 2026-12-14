@@ -69,3 +69,7 @@ all 8 gems red at once.
 ## Claude model
 
 The Claude-invoking workflows (`claude-agent`, `reusable-weekly-maintenance`) pin the model via a single per-file `env: CLAUDE_MODEL: "${{ vars.CLAUDE_MODEL || 'claude-sonnet-5-5' }}"`, referenced as `--model ${{ env.CLAUDE_MODEL }}`. **To bump the model org-wide**, set the `CLAUDE_MODEL` org variable (`gh variable set CLAUDE_MODEL --org rarebit-one --body <id> --visibility all`) — no PR or re-tag; `vars` resolves in the caller's context so it reaches every consumer. The literal is a safe fallback against an unset variable. See `docs/reusable-workflows.md` → "Claude model selection". (The same convention is mirrored in `fundbright/.github`.)
+
+## Claude auth
+
+The same two workflows take either an `ANTHROPIC_API_KEY` secret (org-billed Anthropic usage; wins when both are set) or the Claude Code OAuth token (`CLAUDE_CODE_OAUTH_TOKEN` for `claude-agent`, `claude-code-oauth-token` for weekly maintenance). Both are optional; with neither, the run is a green no-op with a `::warning::`, not a red failure. See `docs/reusable-workflows.md` → "Claude authentication".

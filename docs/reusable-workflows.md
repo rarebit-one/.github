@@ -283,6 +283,54 @@ env:
 - Composite actions can't read `vars`, so any composite that wraps
   `claude-code-action` keeps its own literal `--model` instead.
 
+## Claude authentication: OAuth token or Anthropic API key
+
+Cross-organisation callers should map only the credential they intend to use.
+For API billing, pass this block to either reusable workflow and configure
+`scheduled-bot` on weekly maintenance to match the caller's release App.
+
+```yaml
+    secrets:
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+```
+
+`claude-agent.yml` and `reusable-weekly-maintenance.yml` accept either
+credential, so an org can bill Claude usage to its own Anthropic account
+instead of running on the Claude Code OAuth token.
+
+| Workflow | OAuth token secret | API key secret |
+|---|---|---|
+| `claude-agent.yml` | `CLAUDE_CODE_OAUTH_TOKEN` | `ANTHROPIC_API_KEY` |
+| `reusable-weekly-maintenance.yml` | `claude-code-oauth-token` | `ANTHROPIC_API_KEY` |
+
+Both secrets are optional (`required: false`). The rules:
+
+- **API key wins.** When `ANTHROPIC_API_KEY` is set, it goes to the action as
+  `anthropic_api_key` and the OAuth token is blanked, so exactly one credential
+  reaches Claude. Otherwise the OAuth token is used, as before.
+- **Neither is a loud green no-op.** The run logs a `::warning::` and skips the
+  Claude work instead of failing red, so an org that has not armed a key yet
+  sees the miss without a red run. In weekly maintenance a `preflight` job
+  resolves the credential and `maintenance` is skipped; the `alert` heartbeat
+  reads a skipped beat as neither a failure nor a recovery.
+- **Existing callers are unchanged.** A caller that passes only the OAuth token
+  behaves exactly as before.
+
+**To opt in**, create an `ANTHROPIC_API_KEY` org or repo secret on the caller
+side. `claude-agent.yml` callers already pass `secrets: inherit`, which hands it
+through with no workflow change. Weekly-maintenance callers pass secrets
+explicitly, so add one line:
+
+```yaml
+    secrets:
+      claude-code-oauth-token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+```
+
+Because `secrets: inherit` passes every secret by name, a `claude-agent.yml`
+caller that holds an `ANTHROPIC_API_KEY` secret for any other reason will also
+switch to it. Name an unrelated key something else.
+
 ## `reusable-gem-ci.yml`
 
 CI workflow for Ruby gems with three jobs: `lint`, `test-matrix` (one
@@ -558,8 +606,10 @@ Multiplatform). Replaces per-repo `weekly-maintenance.yml` files.
 
 A run does the following:
 
-1. Validates the `stack` input and required secrets (fails fast before
-   checkout).
+1. Resolves the Claude credential in a `preflight` job. With neither secret
+   the run is a green no-op with a `::warning::` (see
+   [Claude authentication](#claude-authentication-oauth-token-or-anthropic-api-key)).
+   Then validates the `stack` input (fails fast before checkout).
 2. Sets up the toolchain for the chosen stack (Ruby/Node/JDK+Gradle).
 3. Captures a TODO/FIXME census, restoring last week's snapshot from cache and
    computing a delta.
@@ -606,13 +656,19 @@ the same for every image.
 | `todo-fixme-exclude` | string | no | (sensible defaults) | Space-separated globs excluded from the census. |
 | `timeout-minutes` | number | no | `45` | Job-level timeout. |
 | `claude-timeout-minutes` | number | no | `25` | Timeout for the Claude action step. |
+| `scheduled-bot` | string | no | `rarebit-one[bot]` | Release App actor allowed on a scheduled run. Consumers in another org should pass their own bot login. |
 | `review-security-alerts` | boolean | no | `true` | Fetch open CodeQL code-scanning alerts (via `security-events: read`, `tool_name=CodeQL`, up to 100 per run) into the prompt so Claude fixes actionable ones and reports the rest in the PR. Never auto-dismisses. Tolerates repos without code scanning. |
 
 ### Secrets
 
 | Secret | Required | Description |
 |---|---|---|
-| `claude-code-oauth-token` | yes | OAuth token for `anthropics/claude-code-action`. |
+| `claude-code-oauth-token` | no | OAuth token for `anthropics/claude-code-action`. Used when `ANTHROPIC_API_KEY` is not set. |
+| `ANTHROPIC_API_KEY` | no | Anthropic API key, so Claude usage is billed to that account. Wins over the OAuth token when both are set. |
+
+Pass at least one. With neither, the run skips the maintenance job and warns
+instead of failing. See
+[Claude authentication](#claude-authentication-oauth-token-or-anthropic-api-key).
 
 ### Behavior
 
