@@ -1209,3 +1209,45 @@ Both are copies made by estate-sync `[[file]]` entries in each consumer's
 `.agents/estate.lock`, and estate-check fails a hand edit there. To change either:
 merge it here, then in each consumer run
 `estate-sync --source rarebit-one/.github=<checkout of main> .` and open the PR.
+
+### Opting into all-check landing
+
+For a same-repository PR to the default branch, set `defer-merge: true`
+in the `auto-merge` job of `.github/workflows/dependabot-auto-merge.yml`
+(named `Auto-lander`). Add a second caller on the default branch first.
+
+```yaml
+name: Finalize landing
+on:
+  workflow_run:
+    workflows: [Auto-lander]
+    types: [completed]
+permissions: {}
+jobs:
+  land:
+    permissions:
+      actions: read
+      contents: read
+      checks: read
+      statuses: read
+      pull-requests: read
+    uses: rarebit-one/.github/.github/workflows/land-checked.yml@main
+    secrets:
+      RELEASE_BOT_PRIVATE_KEY: ${{ secrets.RELEASE_BOT_PRIVATE_KEY }}
+```
+
+The first run records eligibility after the existing actor, dependency and
+review rules. The second runs on the default branch so the first job can
+finish and GitHub can report CLEAN. It reads the exact attempt's successful
+eligibility step and requires two matching clean samples 15 seconds apart.
+It accepts successful checks, skipped checks and successful commit statuses.
+At least one success outside the eligibility job is required. Missing App
+credentials, incomplete results and more than 100 contexts hold the PR.
+Rerun the finalizer after fixing CI or after the ten-minute wait expires.
+
+The release App requests a squash with the reviewed head SHA. GitHub still
+enforces branch rules at merge time. Keep critical tests required because a
+new optional check could register after the final read. Remove independent
+native auto-merge writers before relying on this guarantee. The finalizer
+leaves already queued or armed PRs alone. Sweeps looking for native
+auto-merge requests will no longer update these PRs.

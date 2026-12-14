@@ -1,0 +1,125 @@
+name: Land checked PR
+on:
+  workflow_call:
+    inputs:
+      runner-label:
+        type: string
+        default: ubuntu-latest
+    secrets:
+      RELEASE_BOT_PRIVATE_KEY:
+        required: true
+permissions: {}
+jobs:
+  land:
+    if: >-
+      github.event_name == 'workflow_run' &&
+      github.event.workflow_run.event == 'pull_request_target' &&
+      github.event.workflow_run.path == '.github/workflows/dependabot-auto-merge.yml' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ${{ inputs.runner-label }}
+    timeout-minutes: 15
+    permissions:
+      actions: read
+      contents: read
+      checks: read
+      statuses: read
+      pull-requests: read
+    steps:
+      - name: Verify eligibility on this attempt
+        id: eligible
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          [[ "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]]
+          jobs=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN/attempts/$ATTEMPT/jobs?per_page=100")
+          number=$(jq -r --arg sha "$HEAD_SHA" '
+            [ .jobs[] | select(.name == "auto-merge / auto-merge" and
+                .head_sha == $sha and .conclusion == "success")
+              | .steps[] | select(.conclusion == "success")
+              | .name | capture("^Eligible PR (?<n>[1-9][0-9]*) at " + $sha + "$").n
+            ] | if length == 1 then first else empty end' <<< "$jobs")
+          if [[ "$number" =~ ^[1-9][0-9]*$ ]]; then
+            echo "number=$number" >> "$GITHUB_OUTPUT"
+          else
+            echo "No matching eligibility decision. Holding." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        id: app
+        if: steps.eligible.outputs.number
+        with:
+          client-id: ${{ vars.RELEASE_BOT_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_BOT_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+
+      - name: Check every reported context and squash the reviewed head
+        id: land
+        if: steps.eligible.outputs.number
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MERGE_TOKEN: ${{ steps.app.outputs.token }}
+          NUMBER: ${{ steps.eligible.outputs.number }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          BASE: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/pull/$NUMBER"
+          previous=""
+          for attempt in {1..41}; do
+            if (( attempt > 1 )); then sleep 15; fi
+            # shellcheck disable=SC2016 # GraphQL variable
+            result=$(gh api graphql -f url="$url" -f query='query($url: URI!) { resource(url: $url) { ... on PullRequest {
+              state isDraft headRefOid baseRefName baseRefOid mergeable mergeStateStatus reviewDecision isInMergeQueue autoMergeRequest { enabledAt }
+              commits(last:1) { nodes { commit { oid statusCheckRollup {
+                contexts(first:100) { totalCount pageInfo { hasNextPage } nodes {
+                  __typename
+                  ... on CheckRun { name status conclusion detailsUrl }
+                  ... on StatusContext { context state }
+                } }
+              } } } }
+            } } }')
+            decision=$(jq -er --arg sha "$HEAD_SHA" --arg base "$BASE" '
+              def green:
+                if .__typename == "CheckRun" then
+                  .status == "COMPLETED" and (.conclusion == "SUCCESS" or .conclusion == "SKIPPED")
+                else .__typename == "StatusContext" and .state == "SUCCESS" end;
+              if .errors then error("incomplete API response") else .data.resource end
+              | .commits.nodes[0].commit as $commit
+              | $commit.statusCheckRollup.contexts as $checks
+              | if .state != "OPEN" or .headRefOid != $sha or $commit.oid != $sha or
+                   .baseRefName != $base or .isDraft != false or .isInMergeQueue != false or
+                   .autoMergeRequest != null or .reviewDecision == "CHANGES_REQUESTED"
+                then "ineligible"
+                elif $checks.pageInfo.hasNextPage == true then "truncated"
+                elif any($checks.nodes[]?;
+                     (.status == "COMPLETED" or .state == "FAILURE" or .state == "ERROR") and
+                     (green | not)) then "failed"
+                elif .mergeable == "MERGEABLE" and .mergeStateStatus == "CLEAN" and
+                     (.reviewDecision == null or .reviewDecision == "APPROVED") and
+                     $checks.pageInfo.hasNextPage == false and
+                     $checks.totalCount == ($checks.nodes | length) and
+                     ($checks.nodes | all(green) and any(.state == "SUCCESS" or
+                       (.conclusion == "SUCCESS" and .name != "auto-merge / auto-merge")))
+                then [.baseRefOid, $checks.nodes] | @json
+                else "waiting" end' <<< "$result")
+            case "$decision" in
+              ineligible|truncated|failed) break ;;
+              waiting) previous=""; continue ;;
+            esac
+            # Allow late check registration. A base change resets the wait.
+            if [[ "$decision" == "$previous" ]]; then
+              GH_TOKEN="$MERGE_TOKEN" gh api --method PUT "repos/$GITHUB_REPOSITORY/pulls/$NUMBER/merge" \
+                -f sha="$HEAD_SHA" -f merge_method=squash | jq -e '.merged == true'
+              echo "Squashed $url at $HEAD_SHA after two clean samples." >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            previous="$decision"
+          done
+          echo "::warning::Held $url ($decision). Check the PR and rerun after CI passes."
+          echo "Held $url ($decision). No merge requested." >> "$GITHUB_STEP_SUMMARY"

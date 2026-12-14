@@ -6,6 +6,9 @@ name: Auto-lander (Dependabot + autonomous engine + maintainer PRs)
 # pattern. It lands three classes of PR by enabling squash auto-merge (GitHub
 # merges once the repo's required checks go green):
 #
+# With defer-merge, the same eligibility rules produce a trusted step in
+# the run record instead. The separate land-checked workflow verifies CI.
+#
 #   1. Dependabot PRs — read the semver update-type via fetch-metadata, then
 #      enable auto-merge for patch + minor. Major bumps are left for a human.
 #      Exception: GROUPED github_actions updates land regardless of the
@@ -106,6 +109,10 @@ on:
       AUTOLAND_PAT:
         required: false
     inputs:
+      defer-merge:
+        description: Record eligibility for land-checked.yml instead of enabling native auto-merge. Requires a workflow_run caller.
+        type: boolean
+        default: false
       require-release-app:
         description: Fail before approval or merge if the caller's release App token is unavailable.
         type: boolean
@@ -486,6 +493,7 @@ jobs:
           steps.metadata.outputs.package-ecosystem == 'github_actions' &&
           steps.metadata.outputs.dependency-group != ''))
         env:
+          DEFER: ${{ inputs.defer-merge }}
           # Reads + the approval keep the ambient token. The approval is
           # deliberately NOT moved to the elevated token: it would turn every
           # Dependabot bump into an approval attributed to the App (or, with a
@@ -500,6 +508,7 @@ jobs:
         run: |
           set -euo pipefail
           gh pr review --approve "$PR_URL" || true
+          if [ "$DEFER" = true ]; then exit 0; fi
           GH_TOKEN="$MERGE_TOKEN" gh pr merge --auto --squash "$PR_URL" || echo "::warning::gh pr merge --auto failed for $PR_URL"
 
           # Read the enable back. `gh pr merge --auto` can report success while
@@ -528,6 +537,7 @@ jobs:
         # branch from any other actor can't reach this step.
         if: github.actor == 'rarebit-one[bot]'
         env:
+          DEFER: ${{ inputs.defer-merge }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           MERGE_TOKEN: ${{ steps.app_token.outputs.token || secrets.AUTOLAND_PAT || secrets.GITHUB_TOKEN }}
           PR_URL: ${{ github.event.pull_request.html_url }}
@@ -538,6 +548,7 @@ jobs:
           # auto-merge and let the repo's required-checks gate do the rest, the
           # same as Dependabot.
           set -euo pipefail
+          if [ "$DEFER" = true ]; then exit 0; fi
           GH_TOKEN="$MERGE_TOKEN" gh pr merge --auto --squash "$PR_URL" || echo "::warning::gh pr merge --auto failed for $PR_URL"
 
           # Same readback as the Dependabot path. Without it this step keeps the
@@ -806,6 +817,7 @@ jobs:
           steps.maintainer_review_gate.outputs.verdict == 'clean' &&
           inputs.maintainer-auto-merge
         env:
+          DEFER: ${{ inputs.defer-merge }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           MERGE_TOKEN: ${{ steps.app_token.outputs.token || secrets.AUTOLAND_PAT || secrets.GITHUB_TOKEN }}
           PR_URL: ${{ github.event.pull_request.html_url }}
@@ -814,6 +826,7 @@ jobs:
           # GitHub rejects approving your own PR, and a self-approval would be
           # worthless as a signal even if it were allowed. Auto-merge only.
           set -euo pipefail
+          if [ "$DEFER" = true ]; then exit 0; fi
           GH_TOKEN="$MERGE_TOKEN" gh pr merge --auto --squash "$PR_URL" || echo "::warning::gh pr merge --auto failed for $PR_URL"
 
           # Same readback as the other two paths — `gh pr merge --auto` can
@@ -826,6 +839,17 @@ jobs:
             exit 1
           fi
           echo "auto-merge queued (or already merged) on $PR_URL" >> "$GITHUB_STEP_SUMMARY"
+
+      # Only a successful step on this exact pull_request_target attempt
+      # authorizes the finalizer. No artifacts or PR-controlled data are read.
+      - name: Eligible PR ${{ github.event.pull_request.number }} at ${{ github.event.pull_request.head.sha }}
+        if: >-
+          inputs.defer-merge && github.event_name == 'pull_request_target' &&
+          github.event.pull_request.base.ref == github.event.repository.default_branch &&
+          (steps.dependabot_enable.outcome == 'success' ||
+           steps.engine_enable.outcome == 'success' ||
+           steps.maintainer_enable.outcome == 'success')
+        run: echo 'Eligible for final CI verification. Native auto-merge was not enabled.' >> "$GITHUB_STEP_SUMMARY"
 
       - name: Report the decision (never conclude green having done nothing)
         # The original failure mode was silence: when both enable steps were

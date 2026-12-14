@@ -32,6 +32,7 @@ jobs:
       # Pins dependabot_hold_decision (dependabot-auto-merge.yml's opt-in
       # runtime hold, jumpdrive-runner#248).
       - run: bash tests/dependabot-hold-runtime.test.sh
+      - run: python3 tests/land-checked.test.py
       - run: python3 tests/release-app.test.py
       # Pins pin-check's workflow-validity check (pin-check.yml).
       - run: bash tests/pin-check-workflow-validity.test.sh
