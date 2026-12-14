@@ -151,6 +151,11 @@ on:
         required: false
         type: number
         default: 25
+      scheduled-bot:
+        description: 'Release App actor allowed to trigger Claude on a scheduled run.'
+        type: string
+        required: false
+        default: 'rarebit-one[bot]'
       review-security-alerts:
         description: 'Fetch open CodeQL code-scanning alerts so Claude fixes actionable ones and reports the rest in the PR. Never auto-dismisses.'
         required: false
@@ -210,7 +215,7 @@ jobs:
   maintenance:
     name: Weekly Maintenance (${{ inputs.stack }})
     needs: [preflight]
-    if: ${{ needs.preflight.outputs.auth != 'none' }}
+    if: ${{ needs.preflight.outputs.auth == 'api-key' || needs.preflight.outputs.auth == 'oauth' }}
     # Caller-selectable (HLA-005); default unchanged. Checked against the
     # 2026-08-14 blast-radius ruling that keeps reusable-deploy-docr-staging
     # hosted, and it does NOT apply here: this job mints no credentials and
@@ -671,7 +676,7 @@ jobs:
           # Callers' scheduled runs can be attributed to rarebit-one[bot] (the org auto-lander)
           # after it merges a change to the calling workflow, and the action rejects bot actors
           # unless listed — seen on rarebit-ops/rarebit-sre beats, 2026-09-25.
-          allowed_bots: 'rarebit-one[bot]'
+          allowed_bots: ${{ inputs.scheduled-bot }}
       # ----- artifacts -----
 
       - name: Upload maintenance artifacts
@@ -706,7 +711,7 @@ jobs:
   # A caller that does not grant it lands in `startup_failure`.
   alert:
     needs: [preflight, maintenance]
-    if: ${{ always() }}
+    if: ${{ always() && (needs.preflight.result == 'failure' || needs.maintenance.result == 'failure' || needs.maintenance.result == 'success') }}
     # 🔴 HARDCODED ON PURPOSE — do not wire runner-label here (GHA-014 reason 1):
     # alerting must not share fate with the pool it watches. A maintenance job
     # that crashes or times out on a homelab runner is reported from here; on

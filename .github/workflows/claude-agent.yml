@@ -57,18 +57,18 @@ jobs:
             mode=oauth
           else
             mode=none
-            echo "::warning::Claude agent skipped: neither ANTHROPIC_API_KEY nor CLAUDE_CODE_OAUTH_TOKEN reached this workflow. Set one as an org or repo secret and call it with 'secrets: inherit'."
+            echo "::warning::Claude agent skipped: neither ANTHROPIC_API_KEY nor CLAUDE_CODE_OAUTH_TOKEN reached this workflow. Pass the intended credential explicitly in workflow_call secrets."
           fi
           echo "mode=$mode" >> "$GITHUB_OUTPUT"
 
       - name: Checkout repository
-        if: ${{ steps.auth.outputs.mode != 'none' }}
+        if: ${{ steps.auth.outputs.mode == 'api-key' || steps.auth.outputs.mode == 'oauth' }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 1
 
       - name: Run Claude Code
-        if: ${{ steps.auth.outputs.mode != 'none' }}
+        if: ${{ steps.auth.outputs.mode == 'api-key' || steps.auth.outputs.mode == 'oauth' }}
         uses: anthropics/claude-code-action@d305b0f28abc435c6c13fb5a49abec683fbfc74f # v1.0.296
         with:
           # Exactly one credential reaches the action. It exports both inputs as

@@ -285,6 +285,15 @@ env:
 
 ## Claude authentication: OAuth token or Anthropic API key
 
+Cross-organisation callers should map only the credential they intend to use.
+For API billing, pass this block to either reusable workflow and configure
+`scheduled-bot` on weekly maintenance to match the caller's release App.
+
+```yaml
+    secrets:
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+```
+
 `claude-agent.yml` and `reusable-weekly-maintenance.yml` accept either
 credential, so an org can bill Claude usage to its own Anthropic account
 instead of running on the Claude Code OAuth token.
@@ -647,6 +656,7 @@ the same for every image.
 | `todo-fixme-exclude` | string | no | (sensible defaults) | Space-separated globs excluded from the census. |
 | `timeout-minutes` | number | no | `45` | Job-level timeout. |
 | `claude-timeout-minutes` | number | no | `25` | Timeout for the Claude action step. |
+| `scheduled-bot` | string | no | `rarebit-one[bot]` | Release App actor allowed on a scheduled run. Consumers in another org should pass their own bot login. |
 | `review-security-alerts` | boolean | no | `true` | Fetch open CodeQL code-scanning alerts (via `security-events: read`, `tool_name=CodeQL`, up to 100 per run) into the prompt so Claude fixes actionable ones and reports the rest in the PR. Never auto-dismisses. Tolerates repos without code scanning. |
 
 ### Secrets
