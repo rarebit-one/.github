@@ -1197,6 +1197,43 @@ GitHub Release, and records a Sentry production deploy. Opt-in inputs:
 Callers: jumpdrive-web and nutripod-web (here), luminality-web and fundbright-web
 (vendored copies).
 
+### Signed production tags (opt in)
+
+Set `require_signed_tag: true` in the protected caller workflow. Keep that
+choice independent of the person supplying the tag. Configure the caller
+repository variable `RELEASE_ALLOWED_SIGNERS` separately with OpenSSH
+allowed-signers entries for the release signers, restricted to the `git`
+namespace. Protect edits to that variable and the production environment.
+The release bot supplies push access only. No signing key goes to Actions.
+
+Pass `ref` as the full commit SHA on main and `signed_tag_base64` as the
+single-line standard base64 encoding of the pre-signed annotated tag object.
+For an existing local SSH-signed tag, obtain the input with
+`git cat-file tag "refs/tags/$TAG" | base64 | tr -d '\n'`.
+Use the raw tag bytes, including the signature and final newline. Do not push
+the tag separately. The tag must point directly to the gated commit and its
+name must match the next UTC `vYYYY.MM.DD.N` computed by the workflow.
+
+Signed runs require Python 3, Git with SSH signature support, OpenSSH and a
+remote that supports atomic pushes. The verifier also runs on dry runs and
+before the first notification. A fresh promotion preflights the tag and all
+lagging branches together, pushes them in one atomic operation, then checks
+the remote tag object ID and every region. An existing release tag blocks
+a fresh promotion. If the date or sequence has advanced, prepare a new
+signed tag for the next version. Valid region names must be unique and use
+letters, digits, underscores, dashes, dots or slashes, starting with a letter,
+digit or underscore.
+
+On retry, supply the **original** object and SHA. When all branches already
+match, the workflow checks the trusted signature, exact remote tag object
+and every branch before resuming deployment or probing health. It does not
+allocate today's version, recreate a missing tag, replay notifications or
+backfill a GitHub Release. A missing or different object, even at the same
+commit, requires investigation. Atomicity covers the Git refs only. If the
+push succeeded but a later step failed, inspect the GitHub Release and deploy
+records separately. Existing callers omitting both inputs retain their
+branch-first, best-effort annotated tag flow.
+
 **This repo is the source of truth for two vendored files.**
 
 - `.github/workflows/reusable-branch-promote.yml` is copied byte-identical into
