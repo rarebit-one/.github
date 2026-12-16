@@ -1206,7 +1206,22 @@ allowed-signers entries for the release signers, restricted to the `git`
 namespace. Protect edits to that variable and the production environment.
 The release bot supplies push access only. No signing key goes to Actions.
 
-Pass `ref` as the full commit SHA on main and `signed_tag_base64` as the
+Keep exactly one definition of `RELEASE_ALLOWED_SIGNERS` in the caller's
+repository variables. Before enabling signed mode, inspect the variable names
+in **Settings → Environments → production** and the organization variables
+visible to the caller. Remove any same-name definition there. Restrict who
+can change these settings, require independent review for signer rotations
+and audit the scopes again after environment changes. Never source trust from
+a dispatch input, the tag payload or the release actor. The verifier reads
+`vars.RELEASE_ALLOWED_SIGNERS` directly. It cannot attest which scope supplied
+the value. If independent control of these settings cannot be enforced,
+leave signed promotion disabled. See [GitHub's variable precedence and timing
+rules](https://docs.github.com/en/actions/reference/workflows-and-actions/variables#configuration-variable-precedence).
+
+Pass `ref` as a full 40-hex commit SHA on main, including on dry runs and
+retries. An empty value, a branch, an abbreviation or an annotated tag object
+ID is rejected before CI lookup. If main advances, use the original SHA.
+Pass `signed_tag_base64` as the
 single-line standard base64 encoding of the pre-signed annotated tag object.
 For an existing local SSH-signed tag, obtain the input with
 `git cat-file tag "refs/tags/$TAG" | base64 | tr -d '\n'`.

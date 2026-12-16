@@ -81,6 +81,38 @@ class Promotion(unittest.TestCase):
     def remote(self, ref):
         return self.git("--git-dir=remote.git", "rev-parse", ref)
 
+    def test_signed_requires_full_commit_on_main(self):
+        self.git("tag", "-s", "annotated", self.sha, "-m", "fixture")
+        tree = self.git("rev-parse", "HEAD^{tree}")
+        orphan = self.git("commit-tree", "-S", tree, "-m", "unrelated")
+        for ref in ("", "main", "origin/main", "HEAD", "HEAD~1", "annotated",
+                    self.sha[:12], "a" * 39, "a" * 41, "z" * 40, "0" * 40,
+                    self.git("rev-parse", "annotated"), tree, orphan):
+            with self.subTest(ref=ref):
+                self.step("main", fail=True, REQUIRED="true", REF_INPUT=ref)
+        for ref in (self.sha, self.sha.upper(), self.old):
+            self.assertEqual(self.step("main", REQUIRED="true", REF_INPUT=ref)["sha"], ref.lower())
+
+    def test_legacy_ref_resolution(self):
+        for ref in ("", "HEAD", "main", self.sha[:12]):
+            self.assertEqual(self.step("main", REQUIRED="false", REF_INPUT=ref)["sha"], self.sha)
+        self.assertEqual(self.step("main", REQUIRED="false", REF_INPUT="HEAD~1")["sha"], self.old)
+
+    def test_signed_retry_after_main_advances(self):
+        oid = self.verify()
+        self.promote(oid)
+        self.git("commit", "-q", "-S", "--allow-empty", "-m", "new tip")
+        tip = self.git("rev-parse", "HEAD")
+        self.assertNotEqual(tip, self.sha)
+        resolved = self.step("main", REQUIRED="true", REF_INPUT=self.sha)["sha"]
+        self.assertEqual(resolved, self.sha)
+        self.regions("")
+        self.assertEqual(self.state["skip"], "true")
+        self.assertEqual(self.verify(SHA=resolved), oid)
+        self.step("main", fail=True, REQUIRED="true", REF_INPUT="main")
+        self.verify(fail=True, SHA=tip)
+        self.assertEqual(self.remote("production"), self.sha)
+
     def test_mixed_regions_and_retry(self):
         regions = '[{"branch":"west"},{"branch":"east"}]'
         self.regions(regions)
