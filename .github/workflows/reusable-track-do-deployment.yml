@@ -17,8 +17,9 @@
 #      while the edge was not routing and every public request 504'd.
 #   2. The CANCELED -> SUPERSEDED disambiguation (originated in
 #      rarebit-static-v3, backported to nutripod-web#1144) — three commits
-#      pushed inside five minutes fired a false 🚨 "production deploy failed"
-#      Slack alert while production was healthy on the newest commit.
+#      pushed inside five minutes reported a false 🚨 production deploy
+#      failure while production was healthy on the newest commit. Without it,
+#      the tracker run goes red for a deploy that DO merely replaced.
 #
 # Everything repo-specific is an input. Defaults are deliberately EMPTY for the
 # two probe paths so a consumer that does not opt in simply skips that leg
@@ -462,8 +463,8 @@ jobs:
                 # ingress route was stale — without this probe that deploy
                 # reported green. Probing the live URL makes an
                 # edge-unreachable-but-ACTIVE deploy fail CI
-                # (steps.poll.outcome=failure → the PR-comment branch below and
-                # any caller-side Slack narration both report the failure)
+                # (steps.poll.outcome=failure → the step summary, the red run
+                # and the 🚨 PR-comment branch below all report the failure)
                 # instead of sailing through. Retries absorb normal edge
                 # propagation.
                 #
@@ -568,10 +569,10 @@ jobs:
                 #      — benign, and identical in meaning to SUPERSEDED below;
                 #   2. a genuine abort (cancelled by hand, or DO gave up).
                 # Treating both as red made three commits pushed within five
-                # minutes fire a 🚨 "Production deploy failed" Slack alert while
-                # production was in fact healthy on the newest commit. False
-                # alerts are worse than no alerts — they train everyone to ignore
-                # the channel.
+                # minutes report a false 🚨 production deploy failure (a red
+                # tracker run) while production was in fact healthy on the
+                # newest commit. False alerts are worse than no alerts — they
+                # train everyone to ignore the signal.
                 # Distinguish them by fact, not guess: if DO holds a deployment
                 # created after this one, this was superseded in all but name.
                 DEPLOY_CREATED=$(echo "$DEPLOY_INFO" | jq -r '.created_at')
