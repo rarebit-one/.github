@@ -15,6 +15,8 @@ name: Branch-promote to production
 # the previous production SHA, and a Sentry production deploy on release=<sha>.
 #
 # Opt-in extras, all off by default so a minimal caller gets the minimal flow:
+#   require_signed_tag    verify signed_tag_base64 against RELEASE_ALLOWED_SIGNERS
+#                         and publish the exact SSH tag atomically with all branches.
 #   release_bot           mint a GitHub App token (vars.RELEASE_BOT_CLIENT_ID +
 #                         secrets.RELEASE_BOT_PRIVATE_KEY) for the pushes, e.g. when
 #                         `production` is ruleset-protected or workflow files change.
@@ -59,7 +61,7 @@ on:
         type: boolean
         default: false
       ref:
-        description: "Commit on main to promote up to. Empty promotes main HEAD."
+        description: "Signed mode requires a full 40-hex commit SHA on main. Otherwise empty selects main HEAD."
         required: false
         type: string
         default: ""
@@ -78,6 +80,16 @@ on:
         required: false
         type: string
         default: "ubuntu-latest"
+      require_signed_tag:
+        description: "Require a pre-signed SSH release tag trusted by the caller's RELEASE_ALLOWED_SIGNERS variable."
+        required: false
+        type: boolean
+        default: false
+      signed_tag_base64:
+        description: "Single-line standard base64 of the raw annotated git tag object, never a key. Required in signed mode, including retries."
+        required: false
+        type: string
+        default: ""
       release_bot:
         description: "Push with a release-bot GitHub App token instead of GITHUB_TOKEN."
         required: false
@@ -191,9 +203,26 @@ jobs:
         id: main
         env:
           REF_INPUT: ${{ inputs.ref }}
+          REQUIRED: ${{ inputs.require_signed_tag }}
         run: |
           set -euo pipefail
-          if [ -n "$REF_INPUT" ]; then
+          if [ "$REQUIRED" = true ]; then
+            # Pin retries to the original CI target. Never resolve a moving
+            # ref or peel an annotated tag into a commit in signed mode.
+            if ! [[ "$REF_INPUT" =~ ^[0-9a-fA-F]{40}$ ]]; then
+              echo "::error::Signed promotion requires a full 40-hex commit SHA"
+              exit 1
+            fi
+            SHA=$(printf '%s' "$REF_INPUT" | tr 'A-F' 'a-f')
+            if [ "$(git --no-replace-objects cat-file -t "$SHA" 2>/dev/null)" != commit ]; then
+              echo "::error::Signed ref must identify a commit object directly"
+              exit 1
+            fi
+            if ! git --no-replace-objects merge-base --is-ancestor "$SHA" HEAD; then
+              echo "::error::Signed target must be on main"
+              exit 1
+            fi
+          elif [ -n "$REF_INPUT" ]; then
             if ! git rev-parse --verify "${REF_INPUT}^{commit}" >/dev/null 2>&1; then
               echo "::error::Ref '$REF_INPUT' is not a valid commit"
               exit 1
@@ -240,6 +269,7 @@ jobs:
         # sentry_environment and health_url filled in, so later steps share one view.
         env:
           REGIONS: ${{ inputs.regions }}
+          REQUIRED: ${{ inputs.require_signed_tag }}
         run: |
           set -euo pipefail
           if [ -z "${REGIONS// /}" ]; then
@@ -251,6 +281,15 @@ jobs:
           fi
           jq -c '[.[] | {branch, sentry_environment: (.sentry_environment // .branch), health_url: (.health_url // "")}]' \
             <<<"$REGIONS" > "$RUNNER_TEMP/regions.json"
+          if [ "$REQUIRED" = true ]; then
+            # The branch list crosses a space-delimited step output. Reject
+            # ambiguous names before serializing it or constructing refspecs.
+            jq -e 'map(.branch) | (length == (unique | length)) and all(.[]; test("^[A-Za-z0-9_][A-Za-z0-9._/-]*\\z"))' "$RUNNER_TEMP/regions.json" >/dev/null
+            names=$(jq -r '.[].branch' "$RUNNER_TEMP/regions.json")
+            while IFS= read -r branch; do
+              git check-ref-format "refs/heads/$branch"
+            done <<<"$names"
+          fi
           echo "Regions: $(jq -r '[.[].branch] | join(", ")' "$RUNNER_TEMP/regions.json")"
 
       - name: Check production branch state
@@ -321,6 +360,80 @@ jobs:
           TAG="${PREFIX}.$(( ${LAST:-0} + 1 ))"
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "Release tag: $TAG"
+
+      # Also runs on a no-op: the DO step can resume a deployment even if
+      # every region is already at the target. Never re-number a retry.
+      - name: Verify signed production tag
+        id: signed_tag
+        env:
+          REQUIRED: ${{ inputs.require_signed_tag }}
+          SIGNED_TAG_BASE64: ${{ inputs.signed_tag_base64 }}
+          ALLOWED_SIGNERS: ${{ vars.RELEASE_ALLOWED_SIGNERS }}
+          SHA: ${{ steps.main.outputs.sha }}
+          TAG: ${{ steps.tag.outputs.tag }}
+          SKIP: ${{ steps.check.outputs.skip }}
+          BRANCHES: ${{ steps.check.outputs.promote_branches }}
+        run: |
+          set -euo pipefail
+          if [ "$REQUIRED" = false ]; then
+            [ -z "$SIGNED_TAG_BASE64" ] || { echo "::error::Signed tag supplied without signed mode"; exit 1; }
+            exit 0
+          fi
+          [ "$REQUIRED" = true ] && [ -n "$SIGNED_TAG_BASE64" ] && [ -n "$ALLOWED_SIGNERS" ] || {
+            echo "::error::Signed mode needs both the tag and independent signer trust"; exit 1;
+          }
+          python3 -I - <<'PYTHON'
+          import base64, datetime, json, os, pathlib, re, subprocess, tempfile
+
+          def require(condition, message):
+              if not condition:
+                  raise SystemExit("::error::" + message)
+
+          def git(*args, data=None):
+              result = subprocess.run(["git", *args], input=data, capture_output=True)
+              operation = "SSH signature verification" if args[0] == "-c" else args[0]
+              require(result.returncode == 0, "Signed promotion failed during " + operation)
+              return result.stdout.decode().strip()
+
+          env = os.environ
+          sha = env["SHA"]
+          raw = base64.b64decode(env["SIGNED_TAG_BASE64"], validate=True)
+          header, _, body = raw.partition(b"\n\n")
+          # Require a direct commit, never a tag chain that only peels to SHA.
+          match = re.fullmatch(
+              rb"object ([0-9a-f]+)\ntype commit\ntag v([0-9]{4}\.[0-9]{2}\.[0-9]{2})\.([1-9][0-9]*)\ntagger [^\n]+",
+              header)
+          require(match and match[1].decode() == sha, "Invalid tag header or target")
+          day = match[2].decode()
+          datetime.datetime.strptime(day, "%Y.%m.%d")
+          name = "v" + day + "." + match[3].decode()
+          require(body.count(b"-----BEGIN ") == 1 and re.search(
+              rb"(?m)^-----BEGIN SSH SIGNATURE-----\n[A-Za-z0-9+/=\n]+-----END SSH SIGNATURE-----\n?\Z", body),
+              "Expected one SSH signature")
+          oid = git("mktag", data=raw)
+          with tempfile.TemporaryDirectory(dir=env["RUNNER_TEMP"]) as tmp:
+              trust = pathlib.Path(tmp) / "allowed_signers"
+              trust.write_text(env["ALLOWED_SIGNERS"] + "\n")
+              # Git verifies the SSH 'git' namespace and the exact tag bytes.
+              git("-c", "gpg.ssh.allowedSignersFile=" + str(trust), "verify-tag", oid)
+
+          tag_ref = "refs/tags/" + name
+          if env["SKIP"] == "true":
+              regions = json.loads((pathlib.Path(env["RUNNER_TEMP"]) / "regions.json").read_text())
+              expected = {"refs/heads/" + r["branch"]: sha for r in regions}
+              expected[tag_ref] = oid
+              lines = git("ls-remote", "--refs", "origin", *expected).splitlines()
+              require({ref: obj for obj, ref in map(str.split, lines)} == expected,
+                      "Retry requires the original tag object and all regions at target")
+          else:
+              require(name == env["TAG"], "Signed version does not match next UTC release")
+              require(not git("ls-remote", "--refs", "origin", tag_ref), "Release tag already exists")
+              refs = [sha + ":refs/heads/" + b for b in env["BRANCHES"].split()]
+              require(refs, "No production branch selected")
+              git("push", "--dry-run", "--atomic", "origin", *refs, oid + ":" + tag_ref)
+          with open(env["GITHUB_OUTPUT"], "a") as output:
+              print("oid=" + oid, file=output)
+          PYTHON
 
       - name: Write deploy summary
         if: steps.check.outputs.skip != 'true'
@@ -399,13 +512,31 @@ jobs:
         env:
           SHA: ${{ steps.main.outputs.sha }}
           BRANCHES: ${{ steps.check.outputs.promote_branches }}
+          REQUIRED: ${{ inputs.require_signed_tag }}
+          TAG_OID: ${{ steps.signed_tag.outputs.oid }}
+          TAG: ${{ steps.tag.outputs.tag }}
         run: |
           set -euo pipefail
           # One atomic push for every branch: either all regions move or none do, so a
           # rejected or dropped push can't leave some regions promoted with no records.
           REFSPECS=()
           for BRANCH in $BRANCHES; do REFSPECS+=("${SHA}:refs/heads/${BRANCH}"); done
+          if [ "$REQUIRED" = true ]; then
+            REFSPECS+=("${TAG_OID:?missing verified object}:refs/tags/${TAG:?missing release name}")
+          fi
           git push --atomic origin "${REFSPECS[@]}"
+          if [ "$REQUIRED" = true ]; then
+            [ "$(git ls-remote --refs origin "refs/tags/$TAG")" = "$TAG_OID"$'\t'"refs/tags/$TAG" ] || {
+              echo "::error::Remote release tag differs from the verified object"; exit 1;
+            }
+            names=$(jq -r '.[].branch' "$RUNNER_TEMP/regions.json")
+            while IFS= read -r branch; do
+              [ "$(git ls-remote --refs origin "refs/heads/$branch")" = "$SHA"$'\t'"refs/heads/$branch" ] || {
+                echo "::error::Production branch $branch differs from target"; exit 1;
+              }
+            done <<<"$names"
+            exit 0
+          fi
           for BRANCH in $BRANCHES; do
             git fetch -q origin "$BRANCH"
             if [ "$(git rev-parse "origin/$BRANCH")" != "$SHA" ]; then
@@ -418,7 +549,7 @@ jobs:
       - name: Create release tag
         # Fail-soft: the promote already happened, and a tag hiccup must not skip the
         # Release and Sentry steps. Idempotent so a re-run doesn't error.
-        if: steps.promote.outcome == 'success'
+        if: steps.promote.outcome == 'success' && !inputs.require_signed_tag
         continue-on-error: true
         env:
           SHA: ${{ steps.main.outputs.sha }}
@@ -433,8 +564,9 @@ jobs:
 
       - name: Create GitHub Release
         if: steps.promote.outcome == 'success'
-        continue-on-error: true
+        continue-on-error: ${{ !inputs.require_signed_tag }}
         env:
+          REQUIRED: ${{ inputs.require_signed_tag }}
           GH_TOKEN: ${{ steps.bot.outputs.token || secrets.GITHUB_TOKEN }}
           SHA: ${{ steps.main.outputs.sha }}
           TAG: ${{ steps.tag.outputs.tag }}
@@ -447,7 +579,9 @@ jobs:
           NOTES=$(git log "${PREV_SHA}..${SHA}" --format="- %h %s (%an)" --reverse | head -50)
           [ "$COUNT" -gt 50 ] && NOTES+=$'\n'"_($((COUNT - 50)) more commits not shown)_"
           [ "$REGIONS_SET" = "true" ] && NOTES="**Branches:** ${BRANCHES}"$'\n\n'"${NOTES}"
-          gh release create "$TAG" --title "$TAG" --notes "$NOTES" --target "$SHA" --latest
+          VERIFY=()
+          if [ "$REQUIRED" = true ]; then VERIFY+=(--verify-tag); fi
+          gh release create "$TAG" "${VERIFY[@]}" --title "$TAG" --notes "$NOTES" --target "$SHA" --latest
 
       - name: Deploy to DigitalOcean and watch it live
         # Only when the caller names the production app (deploy_on_push=false apps:
@@ -623,9 +757,12 @@ jobs:
           BRANCHES: ${{ steps.check.outputs.promote_branches }}
           REGIONS_OK: ${{ steps.region_health.outputs.healthy }}
           REGIONS_BAD: ${{ steps.region_health.outputs.unhealthy }}
+          SIGNED_FAILURE: ${{ inputs.require_signed_tag && job.status == 'failure' }}
         run: |
           set -uo pipefail
-          if [ "$PROMOTE" != "success" ]; then
+          if [ "$SIGNED_FAILURE" = true ]; then
+            TEXT="Signed promotion failed. Check remote refs and the failed step before retrying."
+          elif [ "$PROMOTE" != "success" ]; then
             TEXT="❌ *Promotion did not complete* (promote step: \`${PROMOTE:-did-not-run}\`). \`${BRANCHES:-production}\` was not advanced."
           elif [ -n "$REGIONS_BAD" ]; then
             TEXT="🚨 *Promoted* \`${TAG}\`, but these regions are not healthy: ${REGIONS_BAD}.${REGIONS_OK:+ Healthy: ${REGIONS_OK}.} Treat it as a live incident."
@@ -656,6 +793,7 @@ jobs:
       - name: Final summary
         if: always()
         env:
+          SIGNED_FAILURE: ${{ job.status == 'failure' && (inputs.require_signed_tag || inputs.signed_tag_base64 != '') }}
           SHA: ${{ steps.main.outputs.sha }}
           TAG: ${{ steps.tag.outputs.tag }}
           SKIP: ${{ steps.check.outputs.skip }}
@@ -664,7 +802,9 @@ jobs:
           DEPLOY: ${{ steps.do_deploy.outcome }}
           PHASE: ${{ steps.do_deploy.outputs.phase }}
         run: |
-          if [ "$SKIP" = "true" ] && [ "$DEPLOY" = "failure" ]; then
+          if [ "$SIGNED_FAILURE" = true ]; then
+            echo "::error::Signed promotion failed. Check the failed step and remote refs before retrying."
+          elif [ "$SKIP" = "true" ] && [ "$DEPLOY" = "failure" ]; then
             echo "::error::production is already at $SHA, but resuming the DO deploy failed (phase ${PHASE:-n/a})"
           elif [ "$SKIP" = "true" ] && [ "$DEPLOY" = "success" ]; then
             echo "::notice::production is already at $SHA; the DO app is live and healthy at it"
