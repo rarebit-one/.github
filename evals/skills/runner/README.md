@@ -97,7 +97,7 @@ repo next to the skill.
 
 `commonFlags` picks the model as `--model`, then `$CLAUDE_MODEL`, then the model
 the skill under test declares in its frontmatter (`skillModel()`: `opus` →
-`claude-opus-5-5`, and so on), then the `sonnet` alias. A skill eval passes its
+`claude-opus-5-6`, and so on), then the `sonnet` alias. A skill eval passes its
 skill's model as `defaults.model`, so by default the eval runs on what production
 runs on. Each record keeps `model_requested`, `model_source`, the init event's model
 and the CLI's served `models_used`.

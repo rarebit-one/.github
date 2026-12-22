@@ -52,7 +52,7 @@ export function resolveModel(argv, defaults = {}, env = process.env) {
 
 // A skill's frontmatter `model:` as a full model id (aliases mapped to the
 // current family, an explicit id kept as is), or null.
-export const MODEL_ALIASES = { opus: "claude-opus-5-5", sonnet: "claude-sonnet-5-5", haiku: "claude-haiku-5-5", fable: "claude-fable-5-2" };
+export const MODEL_ALIASES = { opus: "claude-opus-5-6", sonnet: "claude-sonnet-5-6", haiku: "claude-haiku-5-5", fable: "claude-fable-5-2" };
 export function skillModel(skillText) {
   const fm = String(skillText).match(/^---\r?\n([\s\S]*?)\r?\n---/);
   const m = fm && fm[1].match(/^model:\s*["']?([\w.\-\/\[\]]+)["']?\s*$/m);

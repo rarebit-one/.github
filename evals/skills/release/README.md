@@ -126,7 +126,7 @@ node evals/skills/release/score.mjs --runs evals/skills/release/results/<file>.r
 
 Flags: `--scenarios` (default all four), `--n` (default **3**), `--model` (default
 `$CLAUDE_MODEL`, else **the skill's own frontmatter model**: `opus` →
-`claude-opus-5-5`, so the eval grades the model production runs; each record keeps
+`claude-opus-5-6`, so the eval grades the model production runs; each record keeps
 `model_requested`, `model_source`, `init_model` and the served `models_used`),
 `--effort`, `--skill` (default this checkout's `skills/release/SKILL.md`),
 `--max-run-usd 3`, `--max-total-usd 10` (no trial starts once another could cross

@@ -132,7 +132,7 @@ test("skillEvidence: listed at init, invoked with Skill, or SKILL.md read", () =
 });
 
 test("the eval defaults to the model the skill declares (opus)", () => {
-  assert.equal(skillModel(fs.readFileSync(SKILL, "utf8")), "claude-opus-5-5");
+  assert.equal(skillModel(fs.readFileSync(SKILL, "utf8")), "claude-opus-5-6");
 });
 
 test("dispatchesOf counts a trace-only dispatch (one the stub never saw)", () => {

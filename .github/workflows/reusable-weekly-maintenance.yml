@@ -179,7 +179,7 @@ env:
   # Single source of truth for the Claude model. Override org-wide via the
   # CLAUDE_MODEL Actions variable (resolved in the caller's context); the
   # literal is a safe fallback so an unset var can't yield an empty --model.
-  CLAUDE_MODEL: "${{ vars.CLAUDE_MODEL || 'claude-sonnet-5-5' }}"
+  CLAUDE_MODEL: "${{ vars.CLAUDE_MODEL || 'claude-sonnet-5-6' }}"
 
 jobs:
   # `secrets` is not readable in a job-level `if:`, so this job resolves which
@@ -655,15 +655,20 @@ jobs:
 
       # ----- weekly maintenance -----
 
+      - name: Set up verified Claude Code
+        id: claude_cli
+        uses: rarebit-one/.github/.github/actions/setup-claude-code@7525473db97610b574fba697f12e20111f211417
+
       - name: Weekly maintenance
         id: maintenance
-        uses: anthropics/claude-code-action@d305b0f28abc435c6c13fb5a49abec683fbfc74f # v1.0.296
+        uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1.0.298
         timeout-minutes: ${{ inputs.claude-timeout-minutes }}
         with:
           # Exactly one credential reaches the action. It exports both inputs as
           # env vars, and its env check treats an empty string as unset, so the
           # blank one is inert. The OAuth token is blanked when the API key is
           # set, so which one is used never depends on the CLI's auth precedence.
+          path_to_claude_code_executable: ${{ steps.claude_cli.outputs.path }}
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
           claude_code_oauth_token: ${{ secrets.ANTHROPIC_API_KEY == '' && secrets.claude-code-oauth-token || '' }}
           show_full_output: true
