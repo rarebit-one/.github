@@ -67,14 +67,20 @@ jobs:
         with:
           fetch-depth: 1
 
+      - name: Set up verified Claude Code
+        id: claude_cli
+        if: ${{ steps.auth.outputs.mode == 'api-key' || steps.auth.outputs.mode == 'oauth' }}
+        uses: rarebit-one/.github/.github/actions/setup-claude-code@7525473db97610b574fba697f12e20111f211417
+
       - name: Run Claude Code
         if: ${{ steps.auth.outputs.mode == 'api-key' || steps.auth.outputs.mode == 'oauth' }}
-        uses: anthropics/claude-code-action@d305b0f28abc435c6c13fb5a49abec683fbfc74f # v1.0.296
+        uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1.0.298
         with:
           # Exactly one credential reaches the action. It exports both inputs as
           # env vars, and its env check treats an empty string as unset, so the
           # blank one is inert. The OAuth token is blanked when the API key is
           # set, so which one is used never depends on the CLI's auth precedence.
+          path_to_claude_code_executable: ${{ steps.claude_cli.outputs.path }}
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
           claude_code_oauth_token: ${{ secrets.ANTHROPIC_API_KEY == '' && secrets.CLAUDE_CODE_OAUTH_TOKEN || '' }}
           additional_permissions: |
