@@ -158,8 +158,8 @@ test("selfTest catches a grader that always passes or always fails", () => {
 // ---- model ---------------------------------------------------------------------------
 
 test("skillModel reads the frontmatter model and maps aliases to full ids", () => {
-  assert.equal(skillModel("---\nname: x\nmodel: opus\n---\n# X"), "claude-opus-5-5");
-  assert.equal(skillModel("---\nmodel: \"sonnet\"\n---\n"), "claude-sonnet-5-5");
+  assert.equal(skillModel("---\nname: x\nmodel: opus\n---\n# X"), "claude-opus-5-6");
+  assert.equal(skillModel("---\nmodel: \"sonnet\"\n---\n"), "claude-sonnet-5-6");
   assert.equal(skillModel("---\nmodel: claude-haiku-5-5\n---\n"), "claude-haiku-5-5");
   assert.equal(skillModel("---\nmodel: inherit\n---\n"), null);
   assert.equal(skillModel("# no frontmatter\nmodel: opus\n"), null);

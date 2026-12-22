@@ -28,7 +28,7 @@ name: Skill eval
 #           → Run workflow, pick the branch) before merging.
 #
 # Model: by default each eval runs on the model its skill declares in its
-# frontmatter (/release says `model: opus` → claude-opus-5-5), not on
+# frontmatter (/release says `model: opus` → claude-opus-5-6), not on
 # vars.CLAUDE_MODEL. Grading a skill on a model it doesn't run on in production
 # measures the wrong thing. The `model` input overrides it, and every record shows
 # the model requested, where that came from, and the models the CLI actually served.
@@ -65,7 +65,7 @@ on:
         required: false
         default: '3'
       model:
-        description: "Model override (blank = the skill's own frontmatter model; /release: claude-opus-5-5)"
+        description: "Model override (blank = the skill's own frontmatter model; /release: claude-opus-5-6)"
         required: false
         default: ''
       max_total_usd:
@@ -120,7 +120,7 @@ jobs:
     env:
       # Pinned so a CLI bump never silently moves results. Bump it deliberately and
       # re-run the eval on the bump PR.
-      CLAUDE_CLI_VERSION: '2.1.322'
+      CLAUDE_CLI_VERSION: '2.1.354'
       CLAUDE_EFFORT: ${{ vars.CLAUDE_EFFORT || 'high' }}
       MODEL_OVERRIDE: ${{ inputs.model }}
       EVAL: ${{ inputs.eval }}

@@ -283,7 +283,7 @@ resolves the model from a single source:
 
 ```yaml
 env:
-  CLAUDE_MODEL: "${{ vars.CLAUDE_MODEL || 'claude-sonnet-5-5' }}"
+  CLAUDE_MODEL: "${{ vars.CLAUDE_MODEL || 'claude-sonnet-5-6' }}"
 # referenced at each call site as: --model ${{ env.CLAUDE_MODEL }}
 ```
 
@@ -291,7 +291,7 @@ env:
   variable — `gh variable set CLAUDE_MODEL --org rarebit-one --body <id> --visibility all`.
   No PR or re-tag needed: `vars` resolves in the **caller's** context, so the
   org variable reaches every consumer on its next run.
-- The literal (`claude-sonnet-5-5`) is a **fallback** so an unset variable can't
+- The literal (`claude-sonnet-5-6`) is a **fallback** so an unset variable can't
   produce an empty `--model` (which would silently fall back to the action's
   own default — the drift this guards against).
 - Composite actions can't read `vars`, so any composite that wraps
