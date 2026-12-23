@@ -4,10 +4,12 @@
 Reads lockfiles only; nothing is installed or built:
   npm       package-lock.json / npm-shrinkwrap.json (v2/v3): the `license` field npm records
   RubyGems  Gemfile.lock: licences from the rubygems.org API for each exact version
-  Go        go.mod requirements (the resolved build list): licences from the deps.dev API
+  Go        go.mod requirements (the resolved build list): licences from the deps.dev API;
+            a module `replace` is judged as its replacement, which is what gets built
 
 Each dependency gets one verdict: allow, warn (review) or block. Packages owned by
-the caller's org are first-party and are listed, not judged. Exceptions in the policy
+the caller's org are first-party and are listed, not judged: a local PATH gem or go
+replace, a GIT gem whose remote is under the org, and names matching the org patterns. Exceptions in the policy
 (org default plus an optional `.github/license-policy.json` in the scanned repo)
 downgrade a verdict to allow and must carry a reason.
 
@@ -86,14 +88,20 @@ def parse_npm(path):
 
 
 SPEC_RE = re.compile(r"^    ([^ (]+) \(([^)]+)\)$")
+REMOTE_RE = re.compile(r"^  remote: (.+)$")
+GITHUB_REMOTE_RE = re.compile(r"^(?:[a-z+]+://)?(?:[^@/]+@)?github\.com[:/]([^/]+)/", re.I)
 
 
 def parse_gemfile_lock(path):
-    out, section = [], None
+    out, section, remote = [], None, None
     for line in read_lines(path):
         line = line.rstrip("\n")
         if line and not line.startswith(" "):
-            section = line.strip()
+            section, remote = line.strip(), None
+            continue
+        r = REMOTE_RE.match(line)
+        if r:
+            remote = r.group(1).strip()
             continue
         m = SPEC_RE.match(line)
         if not m or section not in ("GEM", "PATH", "GIT"):
@@ -101,8 +109,12 @@ def parse_gemfile_lock(path):
         name, version = m.group(1), m.group(2)
         # Platform gems lock as "1.18.9-arm64-darwin"; the licence belongs to the version.
         base = re.match(r"^([0-9][0-9A-Za-z.]*)", version)
-        out.append({"name": name, "version": base.group(1) if base else version,
-                    "first_party_source": section in ("PATH", "GIT") or None})
+        d = {"name": name, "version": base.group(1) if base else version,
+             "first_party_source": section == "PATH" or None}
+        if section == "GIT":
+            # A git source is only ours when it lives under the caller's org; see first_party().
+            d["git_remote"] = remote
+        out.append(d)
     uniq = {}
     for d in out:
         uniq.setdefault((d["name"], d["version"]), d)
@@ -110,24 +122,39 @@ def parse_gemfile_lock(path):
 
 
 def parse_go_mod(path):
-    out, in_block = [], False
+    out, block = [], None
     replaced_local = set()
+    # (module, version or None) → (replacement module, version): the build compiles the
+    # replacement, so that is what gets judged.
+    replaced_module = {}
+
+    def add_replace(spec):
+        left, right = (s.split() for s in spec.split("=>", 1))
+        if not left or not right:
+            return
+        if right[0].startswith((".", "/")):
+            replaced_local.add(left[0])
+        elif len(right) >= 2:
+            replaced_module[(left[0], left[1] if len(left) > 1 else None)] = (right[0], right[1])
+
     for raw in read_lines(path):
         indirect = "// indirect" in raw
         line = raw.split("//", 1)[0].strip()
+        if line in ("require (", "replace ("):
+            block = line.split()[0]
+            continue
+        if block and line == ")":
+            block = None
+            continue
         if line.startswith("replace ") and "=>" in line:
-            left, right = line[len("replace "):].split("=>", 1)
-            if right.strip().startswith((".", "/")):
-                replaced_local.add(left.split()[0])
+            add_replace(line[len("replace "):])
             continue
-        if line == "require (":
-            in_block = True
-            continue
-        if in_block and line == ")":
-            in_block = False
+        if block == "replace":
+            if "=>" in line:
+                add_replace(line)
             continue
         parts = None
-        if in_block and line:
+        if block == "require" and line:
             parts = line.split()
         elif line.startswith("require ") and "(" not in line:
             parts = line[len("require "):].split()
@@ -136,6 +163,11 @@ def parse_go_mod(path):
     for d in out:
         if d["name"] in replaced_local:
             d["first_party_source"] = True
+            continue
+        repl = replaced_module.get((d["name"], d["version"])) or replaced_module.get((d["name"], None))
+        if repl:
+            d["replaces"] = f"{d['name']}@{d['version']}"
+            d["name"], d["version"] = repl
     return out
 
 
@@ -306,6 +338,12 @@ def load_policy(path, extra_path=None):
 def first_party(eco, name, owner, policy, dep):
     if dep.get("first_party_source"):
         return True
+    if "git_remote" in dep:
+        # A GIT-sourced gem is ours when its remote is under the caller's org; a git
+        # dependency on anyone else's repo falls through to the declared patterns.
+        m = GITHUB_REMOTE_RE.match(dep["git_remote"] or "")
+        if owner and m and m.group(1).lower() == owner.lower():
+            return True
     pats = list(policy["first_party"])
     if owner:
         o = owner.lower()
@@ -343,6 +381,8 @@ def scan(root, policy, owner, lookup, workers=4):
         eco, rel, d = job
         r = {"ecosystem": eco, "lockfile": rel, "name": d["name"], "version": d["version"],
              "dev": d.get("dev"), "indirect": d.get("indirect")}
+        if d.get("replaces"):
+            r["replaces"] = d["replaces"]
         if first_party(eco, d["name"], owner, policy, d):
             r.update(verdict="first-party", licence=None, reason="owned by this org, not judged")
             return r
@@ -362,6 +402,8 @@ def scan(root, policy, owner, lookup, workers=4):
             r["exception"] = exc["reason"]
             reason = f"{reason} (excepted: {exc['reason']})"
             verdict = "allow"
+        if d.get("replaces"):
+            reason = f"{reason} (replaces {d['replaces']})"
         r.update(verdict=verdict, licence=lic, licence_source=src, reason=reason)
         return r
 

@@ -859,8 +859,11 @@ Each third-party dependency gets one verdict:
 
 An `OR` expression takes its best alternative; `AND` takes its worst. A gem's
 licence list is read as a choice (`["Ruby", "BSD-2-Clause"]`). Packages owned by
-the caller's org (`@<org>/*`, `github.com/<org>/*`, path and git gems) are listed
-as first-party and not judged. Yarn, pnpm, bun and Gradle are reported as not checked.
+the caller's org (`@<org>/*`, `github.com/<org>/*`, path gems, local go
+`replace`s, and git gems whose remote is under the org) are listed as first-party
+and not judged; a git gem from anyone else's repo is judged like any other. A go
+module `replace` is judged as its replacement, which is what gets built. Yarn,
+pnpm, bun and Gradle are reported as not checked.
 
 ### Inputs
 
