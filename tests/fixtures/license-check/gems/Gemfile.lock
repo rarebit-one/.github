@@ -1,3 +1,15 @@
+GIT
+  remote: https://github.com/rarebit-one/own_git_gem.git
+  revision: 89abcdef0123456789abcdef0123456789abcdef
+  specs:
+    own_git_gem (0.4.0)
+
+GIT
+  remote: https://github.com/someone-else/forked_gem.git
+  revision: 0123456789abcdef0123456789abcdef01234567
+  specs:
+    forked_gem (2.0.0)
+
 PATH
   remote: .
   specs:
@@ -18,7 +30,9 @@ PLATFORMS
   arm64-darwin
 
 DEPENDENCIES
+  forked_gem!
   own_gem!
+  own_git_gem!
 
 BUNDLED WITH
    4.0.4

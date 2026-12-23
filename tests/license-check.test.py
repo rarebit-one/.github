@@ -98,6 +98,62 @@ class Scan(unittest.TestCase):
         self.assertEqual(by[("npm", "@rarebit-one/own-agpl")]["verdict"], "first-party")
         self.assertEqual(by[("rubygems", "own_gem")]["verdict"], "first-party")
         self.assertEqual(by[("go", "github.com/rarebit-one/void-which-binds-go")]["verdict"], "first-party")
+        self.assertEqual(by[("rubygems", "own_git_gem")]["verdict"], "first-party")
+
+    def test_git_gem_from_another_owner_needs_review(self):
+        # The registry says MIT for forked_gem 2.0.0, but that need not describe the fork.
+        _, by, summary, _ = run()
+        r = by[("rubygems", "forked_gem")]
+        self.assertEqual(r["verdict"], "warn")
+        self.assertIsNone(r["licence"])
+        self.assertIn("someone-else/forked_gem.git @ 0123456789ab", r["reason"])
+        self.assertIn("forked_gem", summary)
+
+    def test_git_gem_licence_from_policy(self):
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as fh:
+            json.dump({"exceptions": [{"ecosystem": "rubygems", "name": "forked_gem", "licence": "AGPL-3.0-only",
+                                       "reason": "fixture: fork relicensed"}]}, fh)
+        _, by, _, _ = run(extra_policy=fh.name)
+        os.unlink(fh.name)
+        self.assertEqual(by[("rubygems", "forked_gem")]["verdict"], "block")
+
+    def test_git_remote_ownership(self):
+        pol = lc.load_policy(POLICY)
+        own = lambda remote, owner="rarebit-one": lc.first_party(
+            "rubygems", "g", owner, pol, {"name": "g", "git_remote": remote})
+        self.assertTrue(own("https://github.com/rarebit-one/g.git"))
+        self.assertTrue(own("git@github.com:Rarebit-One/g.git"))
+        self.assertTrue(own("ssh://git@github.com/rarebit-one/g"))
+        self.assertFalse(own("https://github.com/someone-else/g.git"))
+        self.assertFalse(own("https://github.com/rarebit-one-fork/g.git"))
+        self.assertFalse(own("https://gitlab.com/rarebit-one/g.git"))
+        self.assertFalse(own("https://github.com/rarebit-one/g.git", owner=""))
+        self.assertFalse(own(None))
+
+    def test_go_module_replace_is_judged_as_the_replacement(self):
+        _, by, summary, _ = run()
+        self.assertNotIn(("go", "github.com/good/lib"), by)
+        fork = by[("go", "github.com/agpl/fork")]
+        self.assertEqual(fork["verdict"], "block")
+        self.assertEqual(fork["version"], "v1.0.0")
+        self.assertEqual(fork["replaces"], "github.com/good/lib@v1.0.0")
+        self.assertIn("replaces github.com/good/lib@v1.0.0", summary)
+        # A versioned replace inside a replace block onto an org module stays first-party.
+        self.assertEqual(by[("go", "github.com/rarebit-one/patched")]["verdict"], "first-party")
+        self.assertNotIn(("go", "github.com/upstream/patched"), by)
+
+    def test_go_replace_parsing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = os.path.join(tmp, "go.mod")
+            with open(p, "w") as fh:
+                fh.write("module x\n\nrequire (\n\ta/b v1.0.0\n\tc/d v2.0.0\n\te/f v1.0.0\n\tg/h v1.0.0\n)\n\n"
+                         "replace a/b v0.9.0 => z/b v0.9.1\n"
+                         "replace (\n\tc/d => y/d v2.0.1 // pinned fork\n\te/f => ./f\n\tg/h v0.9.0 => ../old\n)\n")
+            deps = {d.get("replaces", d["name"]): d for d in lc.parse_go_mod(p)}
+        self.assertEqual(deps["a/b"]["name"], "a/b")  # replace for another version: not applied
+        self.assertEqual((deps["c/d@v2.0.0"]["name"], deps["c/d@v2.0.0"]["version"]), ("y/d", "v2.0.1"))
+        self.assertTrue(deps["e/f"]["first_party_source"])
+        self.assertNotIn("first_party_source", deps["g/h"])  # local replace for another version
 
     def test_recorded_exceptions(self):
         _, by, summary, _ = run()

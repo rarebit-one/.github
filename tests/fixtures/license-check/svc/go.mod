@@ -10,4 +10,15 @@ require (
 
 require github.com/elastic/thing v1.0.0
 
+require (
+	github.com/good/lib v1.0.0
+	github.com/upstream/patched v1.2.0
+)
+
 replace example.com/local => ../local
+
+replace github.com/good/lib => github.com/agpl/fork v1.0.0
+
+replace (
+	github.com/upstream/patched v1.2.0 => github.com/rarebit-one/patched v1.2.1
+)
