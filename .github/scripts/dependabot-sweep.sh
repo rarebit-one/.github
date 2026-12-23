@@ -36,18 +36,29 @@ age_days() { echo $(( ( $(date -u +%s) - $(date -u -d "$1" +%s) ) / 86400 )); }
 
 echo "::group::Dependabot sweep — org=$ORG dry_run=$DRY_RUN"
 
-mapfile -t ROWS < <(gh search prs --owner "$ORG" --author app/dependabot --state open \
+if ! _search=$(gh search prs --owner "$ORG" --author app/dependabot --state open \
   --limit 200 --json repository,number \
-  --jq '.[]|"\(.repository.nameWithOwner)\t\(.number)"')
+  --jq '.[]|"\(.repository.nameWithOwner)\t\(.number)"' 2>&1); then
+  echo "::error::PR search failed: $_search"
+  exit 1
+fi
+mapfile -t ROWS <<< "$_search"
+# mapfile on an empty string produces one empty element; drop it.
+[ "${#ROWS[@]}" -eq 1 ] && [ -z "${ROWS[0]}" ] && ROWS=()
 echo "open dependabot PRs: ${#ROWS[@]}"
 echo "::endgroup::"
 
-declare -a READY=() BEHIND=() UNARMED=() STUCK=()
+declare -a READY=() BEHIND=() UNARMED=() STUCK=() UNREADABLE=()
 for row in "${ROWS[@]+"${ROWS[@]}"}"; do
   repo="${row%%$'\t'*}"; n="${row##*$'\t'}"
-  IFS=$'\t' read -r armed state mergeable title created < <(gh pr view "$n" -R "$repo" \
+  if ! _pr=$(gh pr view "$n" -R "$repo" \
     --json autoMergeRequest,mergeStateStatus,mergeable,title,createdAt \
-    --jq '[(if .autoMergeRequest then "armed" else "no" end), .mergeStateStatus, .mergeable, .title, .createdAt]|@tsv')
+    --jq '[(if .autoMergeRequest then "armed" else "no" end), .mergeStateStatus, .mergeable, .title, .createdAt]|@tsv' 2>&1); then
+    echo "::warning::cannot read $repo#$n — skipped ($_pr)"
+    UNREADABLE+=("$repo#$n")
+    continue
+  fi
+  IFS=$'\t' read -r armed state mergeable title created <<< "$_pr"
   age=$(age_days "$created")
   # Gate: act only on PRs the per-PR auto-merge already ARMED (= it confirmed
   # minor/patch + approved). reviewDecision is unreliable here (0 required
@@ -118,7 +129,7 @@ for entry in "${BEHIND[@]+"${BEHIND[@]}"}"; do
   DONE[$repo]=1
 done
 echo "::endgroup::"
-echo "sweep complete (dry_run=$DRY_RUN): ready=${#READY[@]} behind-candidates=${#BEHIND[@]} repos-rebased=${#DONE[@]}"
+echo "sweep complete (dry_run=$DRY_RUN): ready=${#READY[@]} behind-candidates=${#BEHIND[@]} repos-rebased=${#DONE[@]} unreadable=${#UNREADABLE[@]}"
 
 # ---------------------------------------------------------------------------
 # Narration payload. Slack mrkdwn: <url|label> for links, *bold* with single
@@ -159,6 +170,10 @@ pr_link() {  # repo#n -> <https://github.com/repo/pull/n|repo#n>
       printf '• %s — %s — %sd — %s\n' "$(pr_link "$pr")" "$state" "$age" "$title"
     done
   fi
+  if [ "${#UNREADABLE[@]}" -gt 0 ]; then
+    printf '*Unreadable (%d)* — token cannot see these PRs (skipped):\n' "${#UNREADABLE[@]}"
+    for e in "${UNREADABLE[@]}"; do printf '• %s\n' "$(pr_link "$e")"; done
+  fi
 } >> "$NARRATION_FILE"
 
 if [ -n "${GITHUB_OUTPUT:-}" ]; then
@@ -173,6 +188,7 @@ if [ -n "${GITHUB_OUTPUT:-}" ]; then
     echo "failed_count=${#FAILED[@]}"
     echo "unarmed_count=${#UNARMED[@]}"
     echo "stuck_count=${#STUCK[@]}"
+    echo "unreadable_count=${#UNREADABLE[@]}"
     # Oldest human-gated PR in days — lets the workflow escalate a backlog that
     # is genuinely ageing rather than posting the same list forever.
     echo "oldest_unarmed_days=$oldest"
