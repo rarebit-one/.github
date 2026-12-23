@@ -287,7 +287,10 @@ jobs:
       # to a SHA that does not exist upstream passes both and then fails at run
       # time, on whichever path uses it (typically a release, long after merge).
       # This resolves every third-party pin against the action's own repository.
-      #   FAIL: the SHA is not any object in that repo.
+      #   FAIL: the SHA is not any object in that repo (dead pin).
+      #   FAIL: the GitHub API returned a non-404 error (rate-limit, 5xx, network) --
+      #         the pin is "unverified", not "dead"; reported with its HTTP status (0
+      #         for network error). Each lookup gets one bounded retry first.
       #   WARN: the SHA is an annotated tag OBJECT rather than a commit.
       #   WARN: the `# vX.Y.Z` label disagrees with the tag upstream -- expected
       #         whenever a moving tag like @v2 has advanced past the pinned commit.
@@ -312,6 +315,9 @@ jobs:
 
             FAIL  the SHA is not any object in the action's repository (a dead pin -- the
                   workflow will fail at run time, and only on whichever path uses it)
+            FAIL  the GitHub API returned a non-404 error (rate-limit, 5xx, network) for
+                  BOTH lookups, even after one retry. The pin is "unverified" rather than
+                  "dead" -- the error is reported with its HTTP status (0 = network error).
             WARN  the SHA is an annotated TAG OBJECT rather than a commit. Whether the
                   runner resolves this is version-dependent, so it is reported, not failed.
             WARN  the `# vX.Y.Z` label does not match the tag upstream (drifted label;
@@ -325,6 +331,7 @@ jobs:
           import os
           import re
           import sys
+          import time
           import urllib.error
           import urllib.request
 
@@ -343,6 +350,10 @@ jobs:
           )
           # A version-ish label we can meaningfully resolve to a tag.
           VERSIONISH = re.compile(r"^v?\d+(\.\d+)*$")
+
+
+          # Statuses that definitively mean "not found" -- not an API hiccup.
+          _NOT_FOUND = frozenset({404, 422})
 
 
           def api(path):
@@ -367,6 +378,15 @@ jobs:
                   return 0, None
 
 
+          def _api_with_retry(path):
+              """One bounded retry for transient (non-404/non-422) failures."""
+              st, body = api(path)
+              if st != 200 and st not in _NOT_FOUND:
+                  time.sleep(5)
+                  st, body = api(path)
+              return st, body
+
+
           def tag_sha(owner, repo, tag):
               """Resolve a tag to the commit SHA it points at, dereferencing annotated tags."""
               st, body = api(f"/repos/{owner}/{repo}/git/ref/tags/{tag}")
@@ -382,7 +402,7 @@ jobs:
 
 
           def classify(owner, repo, sha):
-              """Classify a pinned SHA: ("commit"|"tag-object"|"dead", detail).
+              """Classify a pinned SHA: ("commit"|"tag-object"|"dead"|"unverified", detail).
 
               A pin must name a commit. Some pins instead name the annotated tag OBJECT
               that a version tag points at -- a plausible-looking mistake, since
@@ -390,19 +410,36 @@ jobs:
               reported separately from a truly dead SHA because it is a different defect
               with a different fix, and because whether the runner tolerates it is not
               something this check should assume.
+
+              "unverified" means the GitHub API returned an error that is NOT a 404/422
+              (e.g. 403 rate-limit, 429, 5xx, or a network error). The pin may well be
+              valid -- we simply cannot confirm it. Reported as an error so the step still
+              fails; the caller gets the HTTP status (0 for network error) to distinguish
+              from a genuine dead pin.
               """
-              st, body = api(f"/repos/{owner}/{repo}/commits/{sha}")
+              st, body = _api_with_retry(f"/repos/{owner}/{repo}/commits/{sha}")
               # Compare the RETURNED sha to the one requested. A 200 carrying a different
               # sha, or an error body (which is still non-empty JSON), is not success.
               got = (body or {}).get("sha", "") if isinstance(body, dict) else ""
               if st == 200 and got.lower() == sha:
                   return ("commit", got.lower())
 
-              st2, body2 = api(f"/repos/{owner}/{repo}/git/tags/{sha}")
+              # First lookup failed with something other than a definitive 404/422: the
+              # API may be rate-limiting or temporarily unavailable, so we cannot classify
+              # the pin as dead. Report "unverified" with the failing status.
+              if st not in _NOT_FOUND:
+                  return ("unverified", str(st))
+
+              st2, body2 = _api_with_retry(f"/repos/{owner}/{repo}/git/tags/{sha}")
               if st2 == 200 and isinstance(body2, dict):
                   target = ((body2.get("object") or {}).get("sha") or "").lower()
                   if target:
                       return ("tag-object", target)
+
+              # Second lookup also failed with a non-definitive status: cannot distinguish
+              # API failure from a genuinely dead pin.
+              if st2 not in _NOT_FOUND:
+                  return ("unverified", str(st2))
 
               return ("dead", "")
 
@@ -443,7 +480,7 @@ jobs:
                   print("No third-party SHA pins found.")
                   return 0
 
-              dead, drifted, ok = [], [], 0
+              dead, drifted, unverified, ok = [], [], [], 0
               resolved_cache = {}
 
               for (owner, repo, sha, label), sites in sorted(pins.items()):
@@ -453,6 +490,9 @@ jobs:
                   kind, detail = resolved_cache[ck]
                   if kind == "dead":
                       dead.append((owner, repo, sha, label, sites))
+                      continue
+                  if kind == "unverified":
+                      unverified.append((owner, repo, sha, label, sites, detail))
                       continue
                   ok += 1
                   if kind == "tag-object":
@@ -478,14 +518,25 @@ jobs:
                         + (f" (labelled '# {label}')" if label else "")
                         + f". Referenced at: {', '.join(sites)}")
 
+              for owner, repo, sha, label, sites, status in unverified:
+                  print(f"::error::could not verify {owner}/{repo}@{sha}: "
+                        f"GitHub API returned {status}"
+                        + (f" (labelled '# {label}')" if label else "")
+                        + f". Referenced at: {', '.join(sites)}")
+
               print(f"\npin integrity: {ok} pin(s) resolved, {len(drifted)} label warning(s), "
-                    f"{len(dead)} dead pin(s).")
+                    f"{len(dead)} dead pin(s), {len(unverified)} unverified pin(s).")
 
               if dead:
                   print("\nA dead pin is invisible to the pinning gate -- the ref is correctly "
                         "SHA-shaped, it just isn't a real commit. The job using it fails only "
                         "when that path runs, which is typically a release. Re-pin to a SHA that "
                         "exists upstream (`pinact run` will fetch the correct one for the tag).")
+              if unverified:
+                  print("\nAn unverified pin could not be resolved because the GitHub API returned "
+                        "an unexpected status (e.g. 403 rate-limit, 429, 5xx, or a network error). "
+                        "The pin may be valid -- re-run the check to confirm, or inspect manually.")
+              if dead or unverified:
                   return 1
               return 0
 
