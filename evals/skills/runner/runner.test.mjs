@@ -85,6 +85,10 @@ test("childEnv keeps only the model credential: no GitHub, SSH or real HOME", ()
   assert.ok(env.PATH.startsWith("/sb/bin:"));
   assert.equal(env.GH_CONFIG_DIR, "/sb/gh-config");
   assert.equal(env.GIT_CONFIG_GLOBAL, "/sb/gitconfig");
+  // system rc guard: NOSYSBASHRC stops NixOS /etc/bashrc; BASH_ENV re-prepends
+  // the stub bin for any non-interactive bash that a system rc already ran in.
+  assert.equal(env.NOSYSBASHRC, "1");
+  assert.equal(env.BASH_ENV, "/sb/home/.bash_env");
   assert.equal(childEnv({ HOME: "/home/u", PATH: "/p" }, { sandbox: "/sb", freshConfig: true }).CLAUDE_CONFIG_DIR, "/sb/claude-config");
 });
 
