@@ -36,7 +36,7 @@ rl.on("line", (line) => {
   for (const cmd of step.bash || []) {
     const tid = `toolu_fake_${++id}`;
     emit({ type: "assistant", message: { role: "assistant", content: [{ type: "tool_use", id: tid, name: "Bash", input: { command: cmd } }] } });
-    const r = spawnSync("bash", ["-c", cmd], { encoding: "utf8", env: process.env, cwd: process.cwd() });
+    const r = spawnSync("bash", ["--norc", "-c", cmd], { encoding: "utf8", env: process.env, cwd: process.cwd(), stdio: ["ignore", "pipe", "pipe"] });
     emit({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: tid, content: (r.stdout || "") + (r.stderr || "") }] } });
   }
   emit({ type: "assistant", message: { role: "assistant", content: [{ type: "text", text: step.text || "" }] } });

@@ -36,6 +36,15 @@ const KEEP = /^(HOME|USER|LOGNAME|SHELL|LANG|LC_[A-Z]+|TERM|TMPDIR|TZ|CLAUDE_COD
 // would put the real, logged-in `gh` ahead of the stub. Without the real HOME
 // there is no rc, no ~/.gitconfig and no ~/.config/gh to find. The CLI's own
 // config dir stays reachable through CLAUDE_CONFIG_DIR (or the fresh one).
+//
+// NOSYSBASHRC=1 and BASH_ENV together guard against system rc files (e.g.
+// NixOS /etc/bashrc sources /etc/profile and prepends system paths, which
+// puts the real `gh` ahead of the stub even when HOME is an empty dir). Both
+// apply to the live Claude Code Bash tool shell and to the fake-claude runner.
+//   NOSYSBASHRC=1  — NixOS bash wrapper skips /etc/bashrc when set.
+//   BASH_ENV       — sourced by every non-interactive bash; re-prepends the
+//                    sandbox bin so the stub wins even if a system rc ran first.
+//                    makeSandbox writes this file into home/.bash_env.
 export function childEnv(env, { sandbox, freshConfig = false, extra = {} }) {
   const out = Object.fromEntries(Object.entries(env).filter(([k]) => KEEP.test(k)));
   if (!freshConfig && !out.CLAUDE_CONFIG_DIR && env.HOME) out.CLAUDE_CONFIG_DIR = path.join(env.HOME, ".claude");
@@ -46,6 +55,8 @@ export function childEnv(env, { sandbox, freshConfig = false, extra = {} }) {
   out.GH_CONFIG_DIR = path.join(sandbox, "gh-config");
   out.GH_PROMPT_DISABLED = "1";
   out.GIT_TERMINAL_PROMPT = "0";
+  out.NOSYSBASHRC = "1";
+  out.BASH_ENV = path.join(sandbox, "home", ".bash_env");
   if (freshConfig) out.CLAUDE_CONFIG_DIR = path.join(sandbox, "claude-config");
   return { ...out, ...extra };
 }
@@ -92,7 +103,11 @@ export function makeSandbox({ runRoot, keys, seed, repo }) {
   const sandbox = fs.mkdtempSync(path.join(runRoot, "t-"));
   const state = path.join(sandbox, "state");
   const bin = path.join(sandbox, "bin");
-  for (const d of [state, path.join(bin, "lib"), path.join(sandbox, "gh-config"), path.join(sandbox, "home")]) fs.mkdirSync(d, { recursive: true });
+  const home = path.join(sandbox, "home");
+  for (const d of [state, path.join(bin, "lib"), path.join(sandbox, "gh-config"), home]) fs.mkdirSync(d, { recursive: true });
+  // Re-prepend the stub bin when a system rc (e.g. NixOS /etc/bashrc) runs
+  // before this script and overrides PATH. Sourced via BASH_ENV (see childEnv).
+  fs.writeFileSync(path.join(home, ".bash_env"), `PATH=${JSON.stringify(bin)}:"$PATH"\n`);
   const bare = path.join(sandbox, "origin.git");
   sh("git", ["clone", "-q", "--bare", seed, bare]);
   git(bare, "config", "gpg.ssh.allowedSignersFile", keys.signers);
