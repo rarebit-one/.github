@@ -88,9 +88,12 @@ echo "::group::PR-health sweep — org=$ORG dry_run=$DRY_RUN"
 # NOTE the quoting: `-- -author:app/dependabot` (unquoted, before the flags)
 # silently returns ZERO results rather than erroring — verified 2026-08-03,
 # 0 vs 34. The raw qualifier must be quoted and passed AFTER the flags.
-ROWS=$(gh search prs --owner "$ORG" --state open \
+if ! ROWS=$(gh search prs --owner "$ORG" --state open \
   --limit 200 --json repository,number \
-  --jq '.[]|"\(.repository.nameWithOwner)\t\(.number)"' -- '-author:app/dependabot' 2>/dev/null || true)
+  --jq '.[]|"\(.repository.nameWithOwner)\t\(.number)"' -- '-author:app/dependabot' 2>&1); then
+  echo "::error::PR search failed: $ROWS"
+  exit 1
+fi
 echo "open non-dependabot PRs: $(printf '%s\n' "$ROWS" | grep -c . || true)"
 echo "::endgroup::"
 
