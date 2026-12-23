@@ -861,7 +861,9 @@ An `OR` expression takes its best alternative; `AND` takes its worst. A gem's
 licence list is read as a choice (`["Ruby", "BSD-2-Clause"]`). Packages owned by
 the caller's org (`@<org>/*`, `github.com/<org>/*`, path gems, local go
 `replace`s, and git gems whose remote is under the org) are listed as first-party
-and not judged; a git gem from anyone else's repo is judged like any other. A go
+and not judged. A git gem from anyone else's repo goes to review, because the
+registry's licence for its name and version need not describe the locked revision;
+an exception with a `licence` settles it. A go
 module `replace` is judged as its replacement, which is what gets built. Yarn,
 pnpm, bun and Gradle are reported as not checked.
 

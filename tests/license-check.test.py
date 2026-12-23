@@ -100,11 +100,22 @@ class Scan(unittest.TestCase):
         self.assertEqual(by[("go", "github.com/rarebit-one/void-which-binds-go")]["verdict"], "first-party")
         self.assertEqual(by[("rubygems", "own_git_gem")]["verdict"], "first-party")
 
-    def test_git_gem_from_another_owner_is_judged(self):
-        _, by, _, _ = run()
-        r = by[("rubygems", "agpl_gem")]
-        self.assertEqual(r["verdict"], "block")
-        self.assertEqual(r["licence"], "AGPL-3.0-only")
+    def test_git_gem_from_another_owner_needs_review(self):
+        # The registry says MIT for forked_gem 2.0.0, but that need not describe the fork.
+        _, by, summary, _ = run()
+        r = by[("rubygems", "forked_gem")]
+        self.assertEqual(r["verdict"], "warn")
+        self.assertIsNone(r["licence"])
+        self.assertIn("someone-else/forked_gem.git @ 0123456789ab", r["reason"])
+        self.assertIn("forked_gem", summary)
+
+    def test_git_gem_licence_from_policy(self):
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as fh:
+            json.dump({"exceptions": [{"ecosystem": "rubygems", "name": "forked_gem", "licence": "AGPL-3.0-only",
+                                       "reason": "fixture: fork relicensed"}]}, fh)
+        _, by, _, _ = run(extra_policy=fh.name)
+        os.unlink(fh.name)
+        self.assertEqual(by[("rubygems", "forked_gem")]["verdict"], "block")
 
     def test_git_remote_ownership(self):
         pol = lc.load_policy(POLICY)
@@ -135,13 +146,14 @@ class Scan(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             p = os.path.join(tmp, "go.mod")
             with open(p, "w") as fh:
-                fh.write("module x\n\nrequire (\n\ta/b v1.0.0\n\tc/d v2.0.0\n\te/f v1.0.0\n)\n\n"
+                fh.write("module x\n\nrequire (\n\ta/b v1.0.0\n\tc/d v2.0.0\n\te/f v1.0.0\n\tg/h v1.0.0\n)\n\n"
                          "replace a/b v0.9.0 => z/b v0.9.1\n"
-                         "replace (\n\tc/d => y/d v2.0.1 // pinned fork\n\te/f => ./f\n)\n")
+                         "replace (\n\tc/d => y/d v2.0.1 // pinned fork\n\te/f => ./f\n\tg/h v0.9.0 => ../old\n)\n")
             deps = {d.get("replaces", d["name"]): d for d in lc.parse_go_mod(p)}
         self.assertEqual(deps["a/b"]["name"], "a/b")  # replace for another version: not applied
         self.assertEqual((deps["c/d@v2.0.0"]["name"], deps["c/d@v2.0.0"]["version"]), ("y/d", "v2.0.1"))
         self.assertTrue(deps["e/f"]["first_party_source"])
+        self.assertNotIn("first_party_source", deps["g/h"])  # local replace for another version
 
     def test_recorded_exceptions(self):
         _, by, summary, _ = run()

@@ -5,10 +5,10 @@ GIT
     own_git_gem (0.4.0)
 
 GIT
-  remote: https://github.com/someone-else/agpl_gem.git
+  remote: https://github.com/someone-else/forked_gem.git
   revision: 0123456789abcdef0123456789abcdef01234567
   specs:
-    agpl_gem (2.0.0)
+    forked_gem (2.0.0)
 
 PATH
   remote: .
@@ -30,7 +30,7 @@ PLATFORMS
   arm64-darwin
 
 DEPENDENCIES
-  agpl_gem!
+  forked_gem!
   own_gem!
   own_git_gem!
 

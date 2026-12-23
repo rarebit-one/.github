@@ -3,7 +3,8 @@
 
 Reads lockfiles only; nothing is installed or built:
   npm       package-lock.json / npm-shrinkwrap.json (v2/v3): the `license` field npm records
-  RubyGems  Gemfile.lock: licences from the rubygems.org API for each exact version
+  RubyGems  Gemfile.lock: licences from the rubygems.org API for each exact version;
+            a GIT gem from another owner goes to review (the registry need not describe it)
   Go        go.mod requirements (the resolved build list): licences from the deps.dev API;
             a module `replace` is judged as its replacement, which is what gets built
 
@@ -88,20 +89,23 @@ def parse_npm(path):
 
 
 SPEC_RE = re.compile(r"^    ([^ (]+) \(([^)]+)\)$")
-REMOTE_RE = re.compile(r"^  remote: (.+)$")
+SOURCE_RE = re.compile(r"^  (remote|revision): (.+)$")
 GITHUB_REMOTE_RE = re.compile(r"^(?:[a-z+]+://)?(?:[^@/]+@)?github\.com[:/]([^/]+)/", re.I)
 
 
 def parse_gemfile_lock(path):
-    out, section, remote = [], None, None
+    out, section, remote, revision = [], None, None, None
     for line in read_lines(path):
         line = line.rstrip("\n")
         if line and not line.startswith(" "):
-            section, remote = line.strip(), None
+            section, remote, revision = line.strip(), None, None
             continue
-        r = REMOTE_RE.match(line)
+        r = SOURCE_RE.match(line)
         if r:
-            remote = r.group(1).strip()
+            if r.group(1) == "remote":
+                remote = r.group(2).strip()
+            else:
+                revision = r.group(2).strip()
             continue
         m = SPEC_RE.match(line)
         if not m or section not in ("GEM", "PATH", "GIT"):
@@ -113,7 +117,7 @@ def parse_gemfile_lock(path):
              "first_party_source": section == "PATH" or None}
         if section == "GIT":
             # A git source is only ours when it lives under the caller's org; see first_party().
-            d["git_remote"] = remote
+            d["git_remote"], d["git_revision"] = remote, revision
         out.append(d)
     uniq = {}
     for d in out:
@@ -123,19 +127,20 @@ def parse_gemfile_lock(path):
 
 def parse_go_mod(path):
     out, block = [], None
-    replaced_local = set()
-    # (module, version or None) → (replacement module, version): the build compiles the
-    # replacement, so that is what gets judged.
-    replaced_module = {}
+    # (module, version or None) → a local directory (None) or (replacement module, version).
+    # A versioned replace applies only to that version. The build compiles the replacement,
+    # so that is what gets judged.
+    replaced = {}
 
     def add_replace(spec):
         left, right = (s.split() for s in spec.split("=>", 1))
         if not left or not right:
             return
+        key = (left[0], left[1] if len(left) > 1 else None)
         if right[0].startswith((".", "/")):
-            replaced_local.add(left[0])
+            replaced[key] = None
         elif len(right) >= 2:
-            replaced_module[(left[0], left[1] if len(left) > 1 else None)] = (right[0], right[1])
+            replaced[key] = (right[0], right[1])
 
     for raw in read_lines(path):
         indirect = "// indirect" in raw
@@ -161,11 +166,15 @@ def parse_go_mod(path):
         if parts and len(parts) >= 2:
             out.append({"name": parts[0], "version": parts[1], "indirect": indirect})
     for d in out:
-        if d["name"] in replaced_local:
-            d["first_party_source"] = True
+        key = (d["name"], d["version"])
+        if key not in replaced:
+            key = (d["name"], None)
+        if key not in replaced:
             continue
-        repl = replaced_module.get((d["name"], d["version"])) or replaced_module.get((d["name"], None))
-        if repl:
+        repl = replaced[key]
+        if repl is None:
+            d["first_party_source"] = True
+        else:
             d["replaces"] = f"{d['name']}@{d['version']}"
             d["name"], d["version"] = repl
     return out
@@ -388,6 +397,11 @@ def scan(root, policy, owner, lookup, workers=4):
             return r
         if eco == "npm":
             lic, src = d.get("licence"), d.get("licence_source")
+        elif "git_remote" in d:
+            # The registry's licence for this name and version need not describe the locked
+            # git revision (a fork can keep both), so it goes to review unless policy says otherwise.
+            lic = None
+            src = f"git {d['git_remote']} @ {(d.get('git_revision') or 'unknown')[:12]}: licence not looked up"
         elif eco == "rubygems":
             lic, src = lookup.rubygems(d["name"], d["version"])
         else:
@@ -396,7 +410,7 @@ def scan(root, policy, owner, lookup, workers=4):
         if exc and exc.get("licence"):
             lic, src = exc["licence"], f"policy override ({exc['reason']})"
         verdict, reason = judge(lic, policy)
-        if src and src.startswith(("rubygems.org:", "deps.dev:")):
+        if src and src.startswith(("rubygems.org:", "deps.dev:", "git ")):
             verdict, reason = "warn", f"{src}, review"
         if exc and verdict != "allow" and not exc.get("licence"):
             r["exception"] = exc["reason"]
