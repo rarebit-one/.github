@@ -1,7 +1,8 @@
 name: Audit tests
 
 # Runs the stdlib-only offline tests for the actions-audit noise-control and
-# reconcile logic (audit/recommendations.py, audit/open_issues.py).
+# reconcile logic (audit/recommendations.py, audit/open_issues.py) and the
+# report's week-over-week delta (audit/audit.py).
 # Path-filtered so it only fires when the audit code, its tests, or this
 # workflow file change.
 
@@ -37,3 +38,4 @@ jobs:
         with:
           persist-credentials: false
       - run: python3 tests/audit-recommendations-reconcile-logic.py
+      - run: python3 tests/audit-wow-delta.test.py
