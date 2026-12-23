@@ -345,15 +345,23 @@ def render_report(data: dict, prev: dict | None) -> str:
 
     delta = ""
     if prev:
-        prev_min = prev.get("total_minutes", 0)
-        prev_runs = prev.get("total_runs", 0)
-        d_min = total_min - prev_min
-        d_runs = total_runs - prev_runs
-        delta = (
-            f"\n**WoW delta:** runs {d_runs:+d} ({d_runs/prev_runs*100:+.1f}% vs {prev_runs}), "
-            f"minutes {d_min:+.0f} ({d_min/prev_min*100:+.1f}% vs {prev_min:.0f})\n"
-            if prev_runs and prev_min else ""
-        )
+        prev_window = prev.get("window_days")
+        prev_scope = prev.get("scope")
+        if prev_window != data["window_days"] or prev_scope != data["scope"]:
+            delta = (
+                f"\n_WoW delta skipped: previous snapshot used window "
+                f"{prev_window} days / scope {prev_scope}_\n"
+            )
+        else:
+            prev_min = prev.get("total_minutes", 0)
+            prev_runs = prev.get("total_runs", 0)
+            d_min = total_min - prev_min
+            d_runs = total_runs - prev_runs
+            delta = (
+                f"\n**WoW delta:** runs {d_runs:+d} ({d_runs/prev_runs*100:+.1f}% vs {prev_runs}), "
+                f"minutes {d_min:+.0f} ({d_min/prev_min*100:+.1f}% vs {prev_min:.0f})\n"
+                if prev_runs and prev_min else ""
+            )
 
     # Lens 1: burners — top by total minutes
     burners = sorted(workflows, key=lambda w: -w["total_minutes"])[:10]
@@ -431,6 +439,20 @@ High cancel rates usually mean PRs trigger multiple in-flight runs. Add a `concu
 """
 
 
+def load_prev(path: str) -> dict | None:
+    """Load a previous run's audit.json; any unreadable or non-dict file gives None."""
+    if not path:
+        return None
+    prev_path = Path(path)
+    if not prev_path.exists():
+        return None
+    try:
+        loaded = json.loads(prev_path.read_text())
+    except (OSError, ValueError):
+        return None
+    return loaded if isinstance(loaded, dict) else None
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--scope", choices=["all", "core5", "auto"], default="auto")
@@ -455,14 +477,7 @@ def main():
 
     data = collect(args.scope, args.window, deep_failures=not args.no_deep)
 
-    prev = None
-    if args.prev:
-        prev_path = Path(args.prev)
-        if prev_path.exists():
-            try:
-                prev = json.loads(prev_path.read_text())
-            except json.JSONDecodeError:
-                prev = None
+    prev = load_prev(args.prev)
 
     json_path = out_dir / "audit.json"
     md_path = out_dir / "report.md"
