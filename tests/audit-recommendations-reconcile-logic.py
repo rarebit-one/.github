@@ -5,7 +5,8 @@ Self-contained, no network: loads recommendations.py / open_issues.py directly,
 feeds synthetic findings, and asserts the issue-worthy/digest split, org-shared
 coalescing, and the reconcile pass's safety rails (marker-scoped + scanned-scoped).
 Run: `python3 tests/audit-recommendations-reconcile-logic.py` (exits non-zero on
-failure). Not wired into PR CI yet — see the PR for the follow-up suggestion.
+failure). Runs in CI via .github/workflows/audit-tests.yml on pull_request and
+push to main (path-filtered to audit/**, tests/audit-*, and the workflow file).
 """
 import importlib.util
 import os
