@@ -180,6 +180,20 @@ class SlackThread(unittest.TestCase):
         _, out = self.outcome(outputs, STUB_FAIL="chat.update")
         self.assertIn("::warning::Slack parent update failed", out)
 
+    def test_long_parent_is_capped_on_whole_lines(self):
+        for n in range(20, 35):
+            self.git("commit", "-q", "--allow-empty", "-m", "%s (#%d)" % ("x" * 300, n))
+        self.sha = self.git("rev-parse", "HEAD")
+        outputs, _ = self.post_root()
+        root = self.calls()[0]["body"]["text"]
+        self.assertGreater(len(root), 4000)
+        self.outcome(outputs)
+        reply, update = (c["body"] for c in self.calls()[1:])
+        self.assertLessEqual(len(update["text"]), 4000)
+        lines = update["text"].split("\n")
+        self.assertEqual(lines[-1], "…")
+        self.assertEqual(lines[:-1], [reply["text"]] + root.split("\n")[1:len(lines) - 1])
+
     def test_missing_root_text_or_ts_skips_update(self):
         outputs, _ = self.post_root()
         for env in (dict(ROOT_TEXT_B64=""), dict(ROOT_TEXT_B64="!!not base64"), dict(THREAD_TS="")):

@@ -794,6 +794,12 @@ jobs:
           fi
           PARENT="$TEXT"
           [[ "$ROOT" == *$'\n'* ]] && PARENT+=$'\n'"${ROOT#*$'\n'}"
+          # chat.update rejects text over 4,000 characters, and long PR titles can
+          # exceed that: drop whole trailing lines so no link is cut in half.
+          if [ "${#PARENT}" -gt 4000 ]; then
+            while [ "${#PARENT}" -gt 3990 ] && [[ "$PARENT" == *$'\n'* ]]; do PARENT="${PARENT%$'\n'*}"; done
+            PARENT+=$'\n…'
+          fi
           RESP=$(jq -n --arg ch "$CHANNEL" --arg ts "$THREAD_TS" --arg text "$PARENT" '{channel:$ch, ts:$ts, text:$text}' \
             | curl -sS --connect-timeout 10 --max-time 30 -X POST https://slack.com/api/chat.update \
                 -H "Authorization: Bearer ${SLACK_BOT_TOKEN}" -H 'Content-Type: application/json; charset=utf-8' -d @-) || RESP='{}'
