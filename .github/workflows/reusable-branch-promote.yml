@@ -24,7 +24,8 @@ name: Branch-promote to production
 #                         watch it to a terminal phase, and fail the run if it isn't
 #                         ACTIVE. With health_url, also gate on its `.status`.
 #   slack_thread          post a "release started" root and an outcome reply to
-#                         vars.SLACK_RELEASE_CHANNEL_ID; output slack_thread_ts so the
+#                         vars.SLACK_RELEASE_CHANNEL_ID, then rewrite the root's first
+#                         line to that outcome; output slack_thread_ts so the
 #                         caller can thread its own follow-ups (e.g. a smoke verdict).
 #   regions               promote several production branches together (one per
 #                         region, e.g. production-sg + production-my): one tag and
@@ -502,6 +503,8 @@ jobs:
                 -H "Authorization: Bearer ${SLACK_BOT_TOKEN}" -H 'Content-Type: application/json; charset=utf-8' -d @-)
           if [ "$(jq -r '.ok' <<<"$RESP")" = "true" ]; then
             echo "thread_ts=$(jq -r '.ts' <<<"$RESP")" >> "$GITHUB_OUTPUT"
+            # The outcome step rewrites this root's first line and keeps the rest.
+            echo "root_text_b64=$(printf '%s' "$TEXT" | base64 | tr -d '\n')" >> "$GITHUB_OUTPUT"
           else
             echo "::warning::Slack post failed: $(jq -r '.error // "unknown"' <<<"$RESP")"
           fi
@@ -749,6 +752,7 @@ jobs:
           SLACK_BOT_TOKEN: ${{ secrets.SLACK_BOT_TOKEN }}
           CHANNEL: ${{ vars.SLACK_RELEASE_CHANNEL_ID }}
           THREAD_TS: ${{ steps.slack_root.outputs.thread_ts }}
+          ROOT_TEXT_B64: ${{ steps.slack_root.outputs.root_text_b64 }}
           TAG: ${{ steps.tag.outputs.tag }}
           PROMOTE: ${{ steps.promote.outcome }}
           DEPLOY: ${{ steps.do_deploy.outcome }}
@@ -778,9 +782,30 @@ jobs:
             TEXT="⚠️ *Promoted but not confirmed live* (\`${TAG}\`): deploy phase \`${PHASE:-n/a}\`, health \`${HEALTH:-n/a}\`. A rollback may be needed."
           fi
           jq -n --arg ch "$CHANNEL" --arg ts "$THREAD_TS" --arg text "$TEXT" '{channel:$ch, thread_ts:$ts, text:$text, unfurl_links:false}' \
-            | curl -sS -o /dev/null -X POST https://slack.com/api/chat.postMessage \
+            | curl -sS --connect-timeout 10 --max-time 30 -o /dev/null -X POST https://slack.com/api/chat.postMessage \
                 -H "Authorization: Bearer ${SLACK_BOT_TOKEN}" -H 'Content-Type: application/json; charset=utf-8' -d @- \
             || echo "::warning::Slack reply failed"
+          # Replace the root's "started" line with the same outcome, so the channel
+          # never shows a stale "started" after the run ends. Its detail lines stay.
+          ROOT=$(base64 -d <<<"${ROOT_TEXT_B64:-}" 2>/dev/null || true)
+          if [ -z "${THREAD_TS:-}" ] || [ -z "$ROOT" ]; then
+            echo "::warning::Slack parent update failed: original release message unavailable"
+            exit 0
+          fi
+          PARENT="$TEXT"
+          [[ "$ROOT" == *$'\n'* ]] && PARENT+=$'\n'"${ROOT#*$'\n'}"
+          # chat.update rejects text over 4,000 characters, and long PR titles can
+          # exceed that: drop whole trailing lines so no link is cut in half.
+          if [ "${#PARENT}" -gt 4000 ]; then
+            while [ "${#PARENT}" -gt 3990 ] && [[ "$PARENT" == *$'\n'* ]]; do PARENT="${PARENT%$'\n'*}"; done
+            PARENT+=$'\n…'
+          fi
+          RESP=$(jq -n --arg ch "$CHANNEL" --arg ts "$THREAD_TS" --arg text "$PARENT" '{channel:$ch, ts:$ts, text:$text}' \
+            | curl -sS --connect-timeout 10 --max-time 30 -X POST https://slack.com/api/chat.update \
+                -H "Authorization: Bearer ${SLACK_BOT_TOKEN}" -H 'Content-Type: application/json; charset=utf-8' -d @-) || RESP='{}'
+          if [ "$(jq -r '.ok' <<<"$RESP" 2>/dev/null)" != "true" ]; then
+            echo "::warning::Slack parent update failed: $(jq -r '.error // "unknown"' <<<"$RESP" 2>/dev/null || echo unknown)"
+          fi
 
       - name: Fail if a promoted region is unhealthy
         if: inputs.fail_on_unhealthy_region && steps.region_health.outputs.unhealthy != ''
