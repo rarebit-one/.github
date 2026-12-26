@@ -15,11 +15,13 @@ by_id = {s.get("id", s.get("name")): s for s in steps}
 ROOT = by_id["slack_root"]
 OUTCOME = by_id["Post Slack release outcome"]
 
-# Records the URL, auth header and JSON body of every call, honours -o, and answers
-# with $STUB_<METHOD> (default {"ok":true,...}) or fails when $STUB_FAIL names the method.
+# Records the URL, auth header, time limits and JSON body of every call, honours -o, and
+# answers with $STUB_<METHOD> (default {"ok":true,...}). When $STUB_FAIL names the method
+# it fails with curl's timeout status (28).
 STUB = r'''#!/usr/bin/env python3
 import json, os, sys
 args, out, url, auth = sys.argv[1:], None, None, None
+limits = {a: args[i + 1] for i, a in enumerate(args) if a in ("--connect-timeout", "--max-time")}
 for i, a in enumerate(args):
     if a == "-o": out = args[i + 1]
     elif a == "-H" and args[i + 1].startswith("Authorization:"): auth = args[i + 1]
@@ -27,9 +29,9 @@ for i, a in enumerate(args):
 body = sys.stdin.read() if "@-" in args else ""
 method = url.rsplit("/", 1)[-1]
 with open(os.environ["STUB_LOG"], "a") as log:
-    log.write(json.dumps({"method": method, "auth": auth, "body": json.loads(body)}) + "\n")
+    log.write(json.dumps({"method": method, "auth": auth, "limits": limits, "body": json.loads(body)}) + "\n")
 if os.environ.get("STUB_FAIL") == method:
-    sys.exit(7)
+    sys.exit(28)
 key = "STUB_" + method.replace(".", "_").upper()
 resp = os.environ.get(key, json.dumps({"ok": True, "ts": "1700000000.000100"}))
 if out: open(out, "w").write(resp)
@@ -68,8 +70,12 @@ class SlackThread(unittest.TestCase):
     def run_step(self, step, **env):
         output = self.root / "output"
         output.write_text("")
-        # Actions' default shell for `run:` on Linux.
-        proc = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", step["run"]],
+        # Neither the workflow nor these steps set `shell:`, so Actions runs them with
+        # `bash -e`; pipefail applies only where a script sets it itself.
+        self.assertNotIn("shell", step)
+        self.assertNotIn("defaults", workflow)
+        self.assertNotIn("defaults", workflow["jobs"]["promote"])
+        proc = subprocess.run(["bash", "-e", "-c", step["run"]],
                               cwd=self.root, env={**self.env, **env}, capture_output=True, text=True)
         self.assertEqual(proc.returncode, 0, (proc.stdout, proc.stderr))
         outputs = dict(line.split("=", 1) for line in output.read_text().splitlines())
@@ -193,6 +199,32 @@ class SlackThread(unittest.TestCase):
         lines = update["text"].split("\n")
         self.assertEqual(lines[-1], "…")
         self.assertEqual(lines[:-1], [reply["text"]] + root.split("\n")[1:len(lines) - 1])
+
+    def test_bad_or_timed_out_update_is_soft(self):
+        outputs, _ = self.post_root()
+        for env in (dict(STUB_CHAT_UPDATE=""), dict(STUB_CHAT_UPDATE="<html>Bad gateway</html>"),
+                    dict(STUB_FAIL="chat.update")):
+            with self.subTest(env=env):
+                self.log.unlink(missing_ok=True)
+                # run_step asserts exit 0.
+                _, out = self.outcome(outputs, DEPLOY="success", PHASE="ACTIVE", HEALTH="ok", **env)
+                self.assertIn("::warning::Slack parent update failed", out)
+                reply = self.calls()[0]["body"]["text"]
+                self.assertTrue(reply.startswith("✅ *Live on production*"), reply)
+
+    def test_timed_out_reply_still_updates_parent(self):
+        outputs, _ = self.post_root()
+        self.log.unlink()
+        _, out = self.outcome(outputs, STUB_FAIL="chat.postMessage")
+        self.assertIn("::warning::Slack reply failed", out)
+        self.assertEqual([c["method"] for c in self.calls()], ["chat.postMessage", "chat.update"])
+
+    def test_outcome_calls_are_time_limited(self):
+        outputs, _ = self.post_root()
+        self.log.unlink()
+        self.outcome(outputs)
+        self.assertEqual([c["limits"] for c in self.calls()],
+                         [{"--connect-timeout": "10", "--max-time": "30"}] * 2)
 
     def test_missing_root_text_or_ts_skips_update(self):
         outputs, _ = self.post_root()
