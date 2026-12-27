@@ -17,7 +17,7 @@ jobs:
       github.event.workflow_run.path == '.github/workflows/dependabot-auto-merge.yml' &&
       github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.head_repository.full_name == github.repository
-    runs-on: ${{ startsWith(inputs.runner-label, '[') && fromJSON(inputs.runner-label) || inputs.runner-label }}
+    runs-on: ${{ startsWith(inputs.runner-label, '["') && endsWith(inputs.runner-label, '"]') && fromJSON(inputs.runner-label) || inputs.runner-label }}
     timeout-minutes: 15
     permissions:
       actions: read

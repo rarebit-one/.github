@@ -6,8 +6,12 @@ Org-level GitHub configuration and reusable workflows for the rarebit-one organi
 
 Every workflow with a `runner-label` input accepts a single label such as
 `ubuntu-24.04` or a JSON array encoded as a string, including
-`reusable-branch-promote.yml`. Start the array with `[`. A runner must
-match all labels in the array.
+`reusable-branch-promote.yml`. A runner must match all labels in the array.
+
+Except in `reusable-branch-promote.yml`, workflows parse the input as JSON
+only when it starts with `["` and ends with `"]`. They pass every other
+value through unchanged, including `[gpu]` and arrays with leading or
+trailing whitespace. Branch promotion still parses any input starting with `[`.
 
 ```yaml
 with:

@@ -184,7 +184,7 @@ jobs:
   # heartbeat reads a skipped `maintenance` as neither failure nor recovery.
   preflight:
     name: Resolve Claude auth
-    runs-on: ${{ startsWith(inputs.runner-label, '[') && fromJSON(inputs.runner-label) || inputs.runner-label }}
+    runs-on: ${{ startsWith(inputs.runner-label, '["') && endsWith(inputs.runner-label, '"]') && fromJSON(inputs.runner-label) || inputs.runner-label }}
     timeout-minutes: 5
     outputs:
       auth: ${{ steps.auth.outputs.mode }}
@@ -218,7 +218,7 @@ jobs:
     # GITHUB_TOKEN and OIDC token (both expire with the job on any runner) and
     # the Claude OAuth token or Anthropic API key, which grant model usage only
     # and already run self-hosted via claude-agent.yml's runner-label.
-    runs-on: ${{ startsWith(inputs.runner-label, '[') && fromJSON(inputs.runner-label) || inputs.runner-label }}
+    runs-on: ${{ startsWith(inputs.runner-label, '["') && endsWith(inputs.runner-label, '"]') && fromJSON(inputs.runner-label) || inputs.runner-label }}
     timeout-minutes: ${{ inputs.timeout-minutes }}
 
     permissions:
@@ -712,7 +712,7 @@ jobs:
   alert:
     needs: [preflight, maintenance]
     if: ${{ always() && (needs.preflight.result == 'failure' || needs.maintenance.result == 'failure' || needs.maintenance.result == 'success') }}
-    runs-on: ${{ startsWith(inputs.runner-label, '[') && fromJSON(inputs.runner-label) || inputs.runner-label }}
+    runs-on: ${{ startsWith(inputs.runner-label, '["') && endsWith(inputs.runner-label, '"]') && fromJSON(inputs.runner-label) || inputs.runner-label }}
     # Runaway-hang cap. A single gh issue list/create/comment/close step; finishes
     # in seconds. 5 replaces the implicit 360-min (6h) default.
     timeout-minutes: 5

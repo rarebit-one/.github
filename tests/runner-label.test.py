@@ -20,15 +20,17 @@ ROUTED = {
 
 
 def resolve(expression, label):
-    # Accept only the branch-promote expression shape. Extract the actual
-    # prefix so a typo in the guard fails the plain/array cases.
+    # Exercise the prefix and suffix from each job's actual guard.
     match = re.fullmatch(
         r"\$\{\{ startsWith\(inputs\.runner-label, '([^']*)'\) && "
+        r"endsWith\(inputs\.runner-label, '([^']*)'\) && "
         r"fromJSON\(inputs\.runner-label\) \|\| inputs\.runner-label \}\}",
         expression,
     )
     assert match, expression
-    return json.loads(label) if label.startswith(match[1]) else label
+    if label.startswith(match[1]) and label.endswith(match[2]):
+        return json.loads(label)
+    return label
 
 
 for name, jobs in ROUTED.items():
@@ -48,7 +50,10 @@ for name, jobs in ROUTED.items():
     assert set(runners) == set(jobs), name
     for job in jobs:
         expression, = runners[job]
-        assert resolve(expression, default) == "ubuntu-latest", (name, job)
-        assert resolve(expression, "Custom-Linux") == "Custom-Linux", (name, job)
+        assert resolve(expression, default) == "ubuntu-latest", (name, job, "omitted")
+        for label in ("Custom-Linux", "", "   ", "gpu[1]", "[gpu]",
+                      ' ["jdb","linux"]', '["jdb","linux"] ',
+                      '[ "jdb","linux"]', '["jdb","linux" ]'):
+            assert resolve(expression, label) == label, (name, job, label)
         assert resolve(expression, '["jdb","linux"]') == ["jdb", "linux"], (name, job)
-    print(f"{name}: default, plain label and array passed for {', '.join(jobs)}")
+    print(f"{name}: default, pass-through and array cases passed for {', '.join(jobs)}")

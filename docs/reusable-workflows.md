@@ -651,7 +651,7 @@ the same for every image.
 
 | Input | Type | Required | Default | Description |
 |---|---|---|---|---|
-| `runner-label` | string | no | `ubuntu-latest` | Runner for `preflight`, `maintenance` and `alert`. Public callers must keep `ubuntu-latest`. Private callers can pass one label or a JSON array of labels. If the pool is offline, the alert cannot run either. |
+| `runner-label` | string | no | `ubuntu-latest` | Runner for `preflight`, `maintenance` and `alert`. Public callers must keep `ubuntu-latest`. Private callers can pass one label or a JSON array of labels. Only values starting with `["` and ending with `"]` are parsed as JSON. All others pass through unchanged. If the pool is offline, the alert cannot run either. |
 | `stack` | string | yes | — | One of `rails`, `ruby-gem`, `node-lib`, `node-app`, `kmp`. |
 | `ruby-version-file` | string | no | `.ruby-version` | Used for the `rails` and `ruby-gem` stacks unless `ruby-version` is set. Read by the workflow (first line), so a subdirectory path works. If the file is absent, setup-ruby's own lookup applies. |
 | `ruby-version` | string | no | `""` | Explicit Ruby version override. Wins over `ruby-version-file` when non-empty. |
