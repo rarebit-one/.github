@@ -121,7 +121,7 @@ jobs:
           comment-summary-in-pr: on-failure
 
   lint:
-    runs-on: ${{ inputs.runner-label }}
+    runs-on: ${{ startsWith(inputs.runner-label, '[') && fromJSON(inputs.runner-label) || inputs.runner-label }}
     timeout-minutes: 10
     steps:
       - name: Checkout code
@@ -160,7 +160,7 @@ jobs:
 
   test-matrix:
     if: ${{ inputs.ruby-versions != '' && inputs.ruby-versions != '[]' }}
-    runs-on: ${{ inputs.runner-label }}
+    runs-on: ${{ startsWith(inputs.runner-label, '[') && fromJSON(inputs.runner-label) || inputs.runner-label }}
     timeout-minutes: 15
     strategy:
       fail-fast: false

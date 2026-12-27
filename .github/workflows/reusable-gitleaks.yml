@@ -86,7 +86,7 @@ permissions: {}
 jobs:
   gitleaks:
     name: Secret scan
-    runs-on: ${{ inputs.runner-label }}
+    runs-on: ${{ startsWith(inputs.runner-label, '[') && fromJSON(inputs.runner-label) || inputs.runner-label }}
     timeout-minutes: 10
     permissions:
       contents: read

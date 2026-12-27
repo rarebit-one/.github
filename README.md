@@ -1,6 +1,24 @@
 # rarebit-one/.github
 
 Org-level GitHub configuration and reusable workflows for the rarebit-one organization.
+
+## Choosing a runner
+
+Every workflow with a `runner-label` input accepts a single label such as
+`ubuntu-24.04` or a JSON array encoded as a string, including
+`reusable-branch-promote.yml`. Start the array with `[`. A runner must
+match all labels in the array.
+
+```yaml
+with:
+  runner-label: '["jdb","linux"]'
+```
+
+Omit the input for `ubuntu-latest`. Public repositories should keep that
+default. In gem CI only `lint` and `test-matrix` use the input. In weekly
+maintenance all three jobs share the selection, so a pool outage can also
+prevent failure alerts.
+
 ## Cognition operating standard
 
 This org's cognition / `-ops` repos follow the cross-org standard (mirrors
