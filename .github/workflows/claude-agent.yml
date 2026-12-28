@@ -70,7 +70,7 @@ jobs:
       - name: Set up verified Claude Code
         id: claude_cli
         if: ${{ steps.auth.outputs.mode == 'api-key' || steps.auth.outputs.mode == 'oauth' }}
-        uses: rarebit-one/.github/.github/actions/setup-claude-code@7525473db97610b574fba697f12e20111f211417
+        uses: rarebit-one/.github/.github/actions/setup-claude-code@51f30a4645cd546cea76bcd14effb11c7a4e274e
 
       - name: Run Claude Code
         if: ${{ steps.auth.outputs.mode == 'api-key' || steps.auth.outputs.mode == 'oauth' }}

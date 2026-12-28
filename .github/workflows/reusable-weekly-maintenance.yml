@@ -657,7 +657,7 @@ jobs:
 
       - name: Set up verified Claude Code
         id: claude_cli
-        uses: rarebit-one/.github/.github/actions/setup-claude-code@7525473db97610b574fba697f12e20111f211417
+        uses: rarebit-one/.github/.github/actions/setup-claude-code@51f30a4645cd546cea76bcd14effb11c7a4e274e
 
       - name: Weekly maintenance
         id: maintenance
