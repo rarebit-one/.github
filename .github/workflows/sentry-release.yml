@@ -45,7 +45,7 @@ concurrency:
 jobs:
   sentry_release:
     name: Create Sentry Release
-    runs-on: ${{ startsWith(inputs.runner-label, '["') && endsWith(inputs.runner-label, '"]') && fromJSON(inputs.runner-label) || inputs.runner-label }}
+    runs-on: ${{ contains(inputs.runner-label, '[') && contains(inputs.runner-label, '"') && fromJSON(inputs.runner-label) || inputs.runner-label }}
     timeout-minutes: 10
 
     env:

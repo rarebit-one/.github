@@ -8,10 +8,13 @@ Every workflow with a `runner-label` input accepts a single label such as
 `ubuntu-24.04` or a JSON array encoded as a string, including
 `reusable-branch-promote.yml`. A runner must match all labels in the array.
 
-Except in `reusable-branch-promote.yml`, workflows parse the input as JSON
-only when it starts with `["` and ends with `"]`. They pass every other
-value through unchanged, including `[gpu]` and arrays with leading or
-trailing whitespace. Branch promotion still parses any input starting with `[`.
+Except in `reusable-branch-promote.yml`, workflows call `fromJSON` when the
+input contains both an opening bracket (`[`) and a double quote (`"`).
+Use a JSON array of label strings, either compact (`["a","b"]`) or spaced
+(`[ "a", "b" ]`). JSON whitespace is allowed inside and around the array,
+including a trailing newline. All other inputs pass through unchanged,
+including `[gpu]`, `gpu[1]`, empty strings and whitespace-only strings.
+Branch promotion still parses any input starting with `[`.
 
 ```yaml
 with:

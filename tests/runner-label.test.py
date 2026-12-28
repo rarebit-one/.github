@@ -19,17 +19,27 @@ ROUTED = {
 }
 
 
+def reject_constant(value):
+    raise ValueError(f"Invalid JSON constant: {value}")
+
+
 def resolve(expression, label):
-    # Exercise the prefix and suffix from each job's actual guard.
+    # Evaluate both predicates from the job's actual runs-on expression.
+    predicate = r"(startsWith|endsWith|contains)\(inputs\.runner-label, '([^']*)'\)"
     match = re.fullmatch(
-        r"\$\{\{ startsWith\(inputs\.runner-label, '([^']*)'\) && "
-        r"endsWith\(inputs\.runner-label, '([^']*)'\) && "
-        r"fromJSON\(inputs\.runner-label\) \|\| inputs\.runner-label \}\}",
+        r"\$\{\{ " + predicate + " && " + predicate +
+        r" && fromJSON\(inputs\.runner-label\) \|\| inputs\.runner-label \}\}",
         expression,
     )
     assert match, expression
-    if label.startswith(match[1]) and label.endswith(match[2]):
-        return json.loads(label)
+    value = label.casefold()
+    functions = {
+        "startsWith": value.startswith,
+        "endsWith": value.endswith,
+        "contains": value.__contains__,
+    }
+    if functions[match[1]](match[2].casefold()) and functions[match[3]](match[4].casefold()):
+        return json.loads(label, parse_constant=reject_constant)
     return label
 
 
@@ -51,9 +61,9 @@ for name, jobs in ROUTED.items():
     for job in jobs:
         expression, = runners[job]
         assert resolve(expression, default) == "ubuntu-latest", (name, job, "omitted")
-        for label in ("Custom-Linux", "", "   ", "gpu[1]", "[gpu]",
-                      ' ["jdb","linux"]', '["jdb","linux"] ',
-                      '[ "jdb","linux"]', '["jdb","linux" ]'):
+        for label in ("Custom-Linux", "", "   ", "gpu[1]", "[gpu]"):
             assert resolve(expression, label) == label, (name, job, label)
-        assert resolve(expression, '["jdb","linux"]') == ["jdb", "linux"], (name, job)
+        for array in ('["a","b"]', '[ "a", "b" ]', '["a", "b"]',
+                      ' ["a","b"] ', ' ["a","b"] \n', '[\n"a",\t"b"\n]'):
+            assert resolve(expression, array) == ["a", "b"], (name, job, array)
     print(f"{name}: default, pass-through and array cases passed for {', '.join(jobs)}")

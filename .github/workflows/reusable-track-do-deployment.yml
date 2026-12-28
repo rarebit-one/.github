@@ -201,7 +201,7 @@ jobs:
     # Caller-selectable (HLA-005): a <=600s DO API poll, not a gate. Default
     # unchanged. See the runner-label input for the public-caller and
     # DO-token-scope constraints.
-    runs-on: ${{ startsWith(inputs.runner-label, '["') && endsWith(inputs.runner-label, '"]') && fromJSON(inputs.runner-label) || inputs.runner-label }}
+    runs-on: ${{ contains(inputs.runner-label, '[') && contains(inputs.runner-label, '"') && fromJSON(inputs.runner-label) || inputs.runner-label }}
     outputs:
       deploy_id: ${{ steps.poll.outputs.deploy_id }}
       phase: ${{ steps.poll.outputs.phase }}

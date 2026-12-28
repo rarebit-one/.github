@@ -284,7 +284,7 @@ jobs:
       (github.actor == 'jaryl' &&
         github.event.pull_request.user.login == 'jaryl' &&
         github.event.pull_request.draft == false)
-    runs-on: ${{ startsWith(inputs.runner-label, '["') && endsWith(inputs.runner-label, '"]') && fromJSON(inputs.runner-label) || inputs.runner-label }}
+    runs-on: ${{ contains(inputs.runner-label, '[') && contains(inputs.runner-label, '"') && fromJSON(inputs.runner-label) || inputs.runner-label }}
     # 20, not 10: the maintainer review gate can itself wait up to
     # `maintainer-review-timeout-seconds` (default 600s) on top of the App-token
     # mint and token resolution. If the job's own ceiling fired first, GitHub

@@ -54,7 +54,7 @@ permissions:
 jobs:
   license-check:
     name: Licence check
-    runs-on: ${{ startsWith(inputs.runner-label, '["') && endsWith(inputs.runner-label, '"]') && fromJSON(inputs.runner-label) || inputs.runner-label }}
+    runs-on: ${{ contains(inputs.runner-label, '[') && contains(inputs.runner-label, '"') && fromJSON(inputs.runner-label) || inputs.runner-label }}
     timeout-minutes: 15
     continue-on-error: ${{ inputs.mode != 'enforce' }}
     steps:
