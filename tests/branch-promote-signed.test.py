@@ -215,7 +215,7 @@ class Promotion(unittest.TestCase):
         self.assertNotIn("if", by_id["signed_tag"])
         self.assertIn("inputs.dry_run != true", by_id["promote"]["if"])
         self.assertIn("!inputs.require_signed_tag", by_id["Create release tag"]["if"])
-        self.assertIn("--verify-tag", by_id["Create GitHub Release"]["run"])
+        self.assertIn("--verify-tag", by_id["github_release"]["run"])
         self.assertLess(names.index("signed_tag"), names.index("do_deploy"))
         self.assertLess(names.index("signed_tag"), names.index("region_health"))
 
