@@ -15,14 +15,36 @@ sed -n '/^      - name: Create GitHub Release$/,/^      - name: /{
   }
 }' "$root/.github/workflows/reusable-branch-promote.yml" > "$scratch/select.sh"
 grep -q '^NOTES=' "$scratch/select.sh"
+# Keep selection pipe-free so no downstream reader can close early.
+if grep -Fq '|' "$scratch/select.sh"; then
+  echo "FAIL: release note selection must not use a pipeline" >&2
+  exit 1
+fi
 
+# Pad only the omitted subjects, leaving the expected notes easy to inspect.
+printf -v padding '%08192d' 0
 for n in 7 50 250; do
   git init -q -b main "$scratch/$n"
   cd "$scratch/$n"
   # Commit 0 represents the previous production SHA and must be excluded.
+  suffix=
   for ((i=0; i<=n; i++)); do
-    printf 'commit refs/heads/main\ncommitter Fixture <test@example.org> %d +0000\ndata <<END\nchange %d\nEND\n\n' "$((1700000000+i))" "$i"
+    if ((i > 50)); then suffix=" $padding"; fi
+    printf 'commit refs/heads/main\ncommitter Fixture <test@example.org> %d +0000\ndata <<END\nchange %d%s\nEND\n\n' "$((1700000000+i))" "$i" "$suffix"
   done | git fast-import --quiet
+
+  if ((n > 50)); then
+    range="HEAD~$n..HEAD"
+    bytes=$(git log "$range" --format="- %h %s (%an)" --reverse | wc -c)
+    # Require SIGPIPE specifically, so unrelated Git or head errors can't pass.
+    status=0
+    git log "$range" --format="- %h %s (%an)" --reverse | head -50 > /dev/null || status=$?
+    if ((status != 141)); then
+      echo "FAIL: original pipeline exited $status, expected 141 ($bytes bytes)" >&2
+      exit 1
+    fi
+    echo "PASS: $n commits, $bytes bytes, original pipeline exited 141 (SIGPIPE)"
+  fi
 
   PREV_SHA="HEAD~$n" SHA=HEAD bash -euo pipefail -c '
     source "$1"
