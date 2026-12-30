@@ -35,6 +35,7 @@ jobs:
       - run: python3 tests/land-checked.test.py
       - run: python3 tests/release-app.test.py
       - run: python3 tests/branch-promote-signed.test.py
+      - run: python3 tests/branch-promote-slack-thread.test.py
       # Pins pin-check's workflow-validity check (pin-check.yml).
       - run: bash tests/pin-check-workflow-validity.test.sh
       - run: python3 tests/license-check.test.py
