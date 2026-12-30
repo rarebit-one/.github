@@ -1202,6 +1202,18 @@ GitHub Release, and records a Sentry production deploy. Opt-in inputs:
 Callers: jumpdrive-web and nutripod-web (here), luminality-web and fundbright-web
 (vendored copies).
 
+### Backfill a missing GitHub Release
+
+Release page failures produce a warning and a job summary entry. Deployment
+can continue. If the page is missing, confirm the remote tag points to the
+promoted SHA. From the application checkout, substitute the existing tag below.
+This uses GitHub-generated notes and keeps an older release from becoming latest.
+
+```bash
+TAG=v2026.12.01.1
+gh release create "$TAG" --verify-tag --title "$TAG" --generate-notes --latest=false
+```
+
 ### Signed production tags (opt in)
 
 Set `require_signed_tag: true` in the protected caller workflow. Keep that

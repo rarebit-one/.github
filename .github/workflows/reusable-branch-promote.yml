@@ -563,8 +563,9 @@ jobs:
           git push origin "$TAG"
 
       - name: Create GitHub Release
+        id: github_release
         if: steps.promote.outcome == 'success'
-        continue-on-error: ${{ !inputs.require_signed_tag }}
+        continue-on-error: true
         env:
           REQUIRED: ${{ inputs.require_signed_tag }}
           GH_TOKEN: ${{ steps.bot.outputs.token || secrets.GITHUB_TOKEN }}
@@ -574,14 +575,27 @@ jobs:
           BRANCHES: ${{ steps.check.outputs.promote_branches }}
           REGIONS_SET: ${{ inputs.regions != '' }}
         run: |
-          set -uo pipefail
+          set -euo pipefail
           COUNT=$(git rev-list "${PREV_SHA}..${SHA}" --count)
-          NOTES=$(git log "${PREV_SHA}..${SHA}" --format="- %h %s (%an)" --reverse | head -50)
-          [ "$COUNT" -gt 50 ] && NOTES+=$'\n'"_($((COUNT - 50)) more commits not shown)_"
+          # Git skips the newest commits before reversing the remaining history.
+          SKIP=$((COUNT > 50 ? COUNT - 50 : 0))
+          NOTES=$(git log "${PREV_SHA}..${SHA}" --format="- %h %s (%an)" --skip="$SKIP" --reverse)
+          if ((SKIP > 0)); then
+            NOTES+=$'\n'"_($SKIP more commits not shown)_"
+          fi
           [ "$REGIONS_SET" = "true" ] && NOTES="**Branches:** ${BRANCHES}"$'\n\n'"${NOTES}"
           VERIFY=()
           if [ "$REQUIRED" = true ]; then VERIFY+=(--verify-tag); fi
           gh release create "$TAG" "${VERIFY[@]}" --title "$TAG" --notes "$NOTES" --target "$SHA" --latest
+
+      - name: Warn about missing GitHub Release
+        if: steps.github_release.outcome == 'failure'
+        continue-on-error: true
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          echo "::warning::GitHub Release creation failed for $TAG. Check the release page and backfill it if missing."
+          echo "**Warning:** GitHub Release creation failed for $TAG. Check the release page and backfill it if missing." >> "$GITHUB_STEP_SUMMARY"
 
       - name: Deploy to DigitalOcean and watch it live
         # Only when the caller names the production app (deploy_on_push=false apps:
