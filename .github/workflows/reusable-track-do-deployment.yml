@@ -66,9 +66,8 @@ on:
           REQUIRED for public callers: the estate's self-hosted runner groups
           carry `allows_public_repositories: false`, so a public repo pointed at
           one has its job refused and it queues forever with nothing red. Private
-          callers pass their homelab label (e.g. `jdb`). It is one label, passed
-          straight to `runs-on`, so a JSON array does not work here. The old
-          `hyperion` label is retired and routes nothing.
+          callers can pass a label such as `jdb` or a JSON array of labels
+          such as '["jdb","linux"]'. The `hyperion` label is retired.
           CREDENTIAL RULE (enforced): route to a self-hosted label ONLY when you
           pass the read-only tracking slots (DO_TRACK_TOKEN_A / DO_TRACK_TOKEN_B)
           and do NOT pass DIGITALOCEAN_ACCESS_TOKEN at all. In this workspace
@@ -202,7 +201,7 @@ jobs:
     # Caller-selectable (HLA-005): a <=600s DO API poll, not a gate. Default
     # unchanged. See the runner-label input for the public-caller and
     # DO-token-scope constraints.
-    runs-on: ${{ inputs.runner-label }}
+    runs-on: ${{ contains(inputs.runner-label, '[') && contains(inputs.runner-label, '"') && fromJSON(inputs.runner-label) || inputs.runner-label }}
     outputs:
       deploy_id: ${{ steps.poll.outputs.deploy_id }}
       phase: ${{ steps.poll.outputs.phase }}

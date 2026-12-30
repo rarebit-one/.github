@@ -9,9 +9,8 @@ on:
           REQUIRED for public callers: the estate's self-hosted runner groups
           carry `allows_public_repositories: false`, so a public repo pointed at
           one has its job refused and it queues forever with nothing red. Private
-          callers pass their homelab label (e.g. `jdb`). It is one label, passed
-          straight to `runs-on`, so a JSON array does not work here. The old
-          `hyperion` label is retired and routes nothing.
+          callers can pass a label such as `jdb` or a JSON array of labels
+          such as '["jdb","linux"]'. The `hyperion` label is retired.
         type: string
         default: 'ubuntu-latest'
     # Claude auth: one of these two. Callers normally pass `secrets: inherit`,
@@ -35,7 +34,7 @@ env:
 jobs:
   claude:
     name: Claude Code Agent
-    runs-on: ${{ inputs.runner-label }}
+    runs-on: ${{ contains(inputs.runner-label, '[') && contains(inputs.runner-label, '"') && fromJSON(inputs.runner-label) || inputs.runner-label }}
     timeout-minutes: 30
 
     steps:

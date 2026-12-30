@@ -27,6 +27,14 @@ name: license-check
 on:
   workflow_call:
     inputs:
+      runner-label:
+        description: >-
+          Label of the runner to execute on. Public callers must keep
+          ubuntu-latest. Private callers can pass a label such as `jdb`
+          or a JSON array of labels such as '["jdb","linux"]'.
+        required: false
+        type: string
+        default: 'ubuntu-latest'
       mode:
         description: "enforce (fail when a licence is blocked; the default since 2026-11-27) or report (summary only, never fails)"
         type: string
@@ -46,7 +54,7 @@ permissions:
 jobs:
   license-check:
     name: Licence check
-    runs-on: ubuntu-latest
+    runs-on: ${{ contains(inputs.runner-label, '[') && contains(inputs.runner-label, '"') && fromJSON(inputs.runner-label) || inputs.runner-label }}
     timeout-minutes: 15
     continue-on-error: ${{ inputs.mode != 'enforce' }}
     steps:

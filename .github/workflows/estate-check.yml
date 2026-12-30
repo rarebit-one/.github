@@ -25,6 +25,14 @@ name: estate-check
 on:
   workflow_call:
     inputs:
+      runner-label:
+        description: >-
+          Label of the runner to execute on. Public callers must keep
+          ubuntu-latest. Private callers can pass a label such as `jdb`
+          or a JSON array of labels such as '["jdb","linux"]'.
+        required: false
+        type: string
+        default: 'ubuntu-latest'
       mode:
         description: "report (annotate, never fail) or enforce (fail on any error finding)"
         type: string
@@ -39,7 +47,7 @@ permissions:
 
 jobs:
   estate-check:
-    runs-on: ubuntu-latest
+    runs-on: ${{ contains(inputs.runner-label, '[') && contains(inputs.runner-label, '"') && fromJSON(inputs.runner-label) || inputs.runner-label }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
